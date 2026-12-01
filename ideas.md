@@ -50,8 +50,8 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 
 | ID | Title | Type | Status | Size | Depends On | PR / Output |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| [IDEA-001](#idea-001-restrict-workout-editing-to-1-day-back) | Restrict workout editing to 1 day back | `feature` | `in-progress` | S | — | _In progress (combined PR with IDEA-002)_ |
-| [IDEA-002](#idea-002-persist-login-sessions-across-deploys) | Persist login sessions across deploys | `bugfix` | `in-progress` | S–M | — | _In progress (combined PR with IDEA-001)_ |
+| [IDEA-001](#idea-001-restrict-workout-editing-to-1-day-back) | Restrict workout editing to 1 day back | `feature` | `done` | S | — | [PR #1](https://github.com/boschmateo/bar-club/pull/1) |
+| [IDEA-002](#idea-002-persist-login-sessions-across-deploys) | Persist login sessions across deploys | `bugfix` | `done` | S–M | — | [PR #1](https://github.com/boschmateo/bar-club/pull/1) |
 | [IDEA-003](#idea-003-admin-workout-catalog-logos-weekly-increases--min-3-to-complete) | Admin workout catalog, logos, weekly increases & min-3 to complete | `feature` | `todo` | L | — | _TBD_ |
 | [IDEA-004](#idea-004-team--department-pills-pick-existing-or-create-new) | Team & department pills (pick existing or create new) | `feature` | `todo` | M | — | _TBD_ |
 | [IDEA-005](#idea-005-how-can-we-improve-avatars) | How can we improve avatars? | `exploration` | `todo` | S | — | _TBD_ |
@@ -66,11 +66,11 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 
 ### IDEA-001: Restrict workout editing to 1 day back
 - **Type:** `feature`
-- **Status:** `in-progress`
+- **Status:** `done`
 - **Size:** S
 - **Suggested Branch:** `feat/idea-001-one-day-backfill-limit`
 - **Depends On:** None
-- **PR / Output:** _TBD_
+- **PR / Output:** [PR #1](https://github.com/boschmateo/bar-club/pull/1)
 
 #### Original Request
 > [17:52, 1/12/2026] Ru ✌🏼: You can only change up to one day back
@@ -101,21 +101,21 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 - `server/server.test.ts` (plus unit tests for date-window helpers)
 
 #### Acceptance Criteria
-- [ ] `PUT /api/logs/:dateKey` succeeds for today and yesterday, and rejects 2+ days ago with a 4xx status and clear error message.
-- [ ] Older dates remain viewable in `SessionConsole` and `MonthlyCalendar`, with editing controls clearly locked/disabled.
-- [ ] `WallMatrix` prevents toggling any cell older than yesterday even on the signed-in user's row.
-- [ ] Server and frontend unit tests cover today, yesterday, 2 days ago, and tomorrow.
-- [ ] `npm test`, `npm run typecheck`, and `npm run build` pass.
+- [x] `PUT /api/logs/:dateKey` succeeds for today and yesterday, and rejects 2+ days ago with a 4xx status and clear error message.
+- [x] Older dates remain viewable in `SessionConsole` and `MonthlyCalendar`, with editing controls clearly locked/disabled.
+- [x] `WallMatrix` prevents toggling any cell older than yesterday even on the signed-in user's row.
+- [x] Server and frontend unit tests cover today, yesterday, 2 days ago, and tomorrow.
+- [x] `npm test`, `npm run typecheck`, and `npm run build` pass.
 
 ---
 
 ### IDEA-002: Persist login sessions across deploys
 - **Type:** `bugfix`
-- **Status:** `in-progress`
+- **Status:** `done`
 - **Size:** S–M
 - **Suggested Branch:** `fix/idea-002-persist-login-across-deploys`
 - **Depends On:** None
-- **PR / Output:** _TBD_
+- **PR / Output:** [PR #1](https://github.com/boschmateo/bar-club/pull/1)
 
 #### Original Request
 > [17:54, 1/12/2026] Ru ✌🏼: Persist login across deploys
@@ -150,12 +150,12 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 - `server/server.test.ts`
 
 #### Acceptance Criteria
-- [ ] Root cause(s) of logout-on-deploy are documented in the PR description.
-- [ ] Logging in, restarting the Node process / redeploying via `hetzner-deploy.sh`, and reloading the app keeps the user signed in with zero re-login required.
-- [ ] Sliding session renewal updates both SQLite `expires_at` and the browser cookie via `Set-Cookie`.
-- [ ] Transient `502`/`503` responses during a deploy restart do not kick a signed-in user to the login screen.
-- [ ] Automated test verifies session persistence across full DB/server close & restart.
-- [ ] `npm test`, `npm run typecheck`, and `npm run build` pass.
+- [x] Root cause(s) of logout-on-deploy are documented in the PR description.
+- [x] Logging in, restarting the Node process / redeploying via `hetzner-deploy.sh`, and reloading the app keeps the user signed in with zero re-login required.
+- [x] Sliding session renewal updates both SQLite `expires_at` and the browser cookie via `Set-Cookie`.
+- [x] Transient `502`/`503` responses during a deploy restart do not kick a signed-in user to the login screen.
+- [x] Automated test verifies session persistence across full DB/server close & restart.
+- [x] `npm test`, `npm run typecheck`, and `npm run build` pass.
 
 ---
 
