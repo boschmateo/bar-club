@@ -4,13 +4,15 @@ import type {
   AppView,
   ClubSettings,
   DayLog,
-  ExerciseKey,
+  ExerciseUnit,
   SessionPeriod,
 } from './types';
+import { SESSION_PERIODS } from './types';
 import { getTodayKey, parseDateKey } from './lib/dates';
 import {
   adminDeleteUser,
   adminResetPassword,
+  createExercise,
   exportBoardData,
   fetchBoard,
   loginAccount,
@@ -18,13 +20,16 @@ import {
   registerAccount,
   saveDayLog,
   updateClubSettings,
+  updateExercise,
   updateProfile,
 } from './lib/api';
 import {
   computeMemberStats,
   computeTeamTotals,
   createEmptyDayLog,
+  getActiveExercises,
   getDayLog,
+  getUserExerciseTarget,
   isSessionComplete,
   sortLeaderboard,
 } from './lib/stats';
@@ -36,6 +41,18 @@ import { SideRail } from './components/SideRail';
 import { WallMatrix } from './components/WallMatrix';
 import { LeaderboardView } from './components/LeaderboardView';
 import { AccountSettingsView } from './components/AccountSettingsView';
+
+function dayLogToChecks(dayLog: DayLog): Record<SessionPeriod, Record<string, boolean>> {
+  const out = {} as Record<SessionPeriod, Record<string, boolean>>;
+  for (const slot of SESSION_PERIODS) {
+    const checks: Record<string, boolean> = {};
+    for (const [exId, entry] of Object.entries(dayLog[slot].exercises)) {
+      if (entry?.completed) checks[exId] = true;
+    }
+    out[slot] = checks;
+  }
+  return out;
+}
 
 export function App() {
   const todayKey = useMemo(() => getTodayKey(), []);
@@ -106,7 +123,6 @@ export function App() {
       const prevDay = getDayLog(state.logs, myId, dateKey);
       const nextDay = computeNext(prevDay);
 
-      // Optimistic update
       setState((prev) => {
         if (!prev) return prev;
         return {
@@ -122,7 +138,7 @@ export function App() {
       });
 
       setSyncStatus('saving');
-      void saveDayLog(dateKey, nextDay)
+      void saveDayLog(dateKey, dayLogToChecks(nextDay))
         .then((res) => {
           setSyncStatus('saved');
           setState((prev) => {
@@ -148,55 +164,90 @@ export function App() {
   );
 
   const handleToggleExercise = useCallback(
-    (period: SessionPeriod, exercise: ExerciseKey) => {
+    (period: SessionPeriod, exerciseId: string) => {
+      if (!state?.currentUser) return;
+      const ex = state.exercises.find((e) => e.id === exerciseId);
+      if (!ex) return;
+      const { target } = getUserExerciseTarget(state.currentUser, ex, selectedDate);
+
       persistOwnDayLog(selectedDate, (currentDay) => {
-        const currentSession = currentDay[period];
-        const nextSession = {
-          ...currentSession,
-          [exercise]: !currentSession[exercise],
-        };
-        if (isSessionComplete(nextSession)) {
-          nextSession.completedAt = new Date().toISOString();
+        const nextExercises = { ...currentDay[period].exercises };
+        if (nextExercises[exerciseId]?.completed) {
+          delete nextExercises[exerciseId];
         } else {
-          delete nextSession.completedAt;
+          nextExercises[exerciseId] = {
+            completed: true,
+            target,
+            completedAt: new Date().toISOString(),
+          };
         }
-        return { ...currentDay, [period]: nextSession };
+        return {
+          ...currentDay,
+          [period]: { ...currentDay[period], exercises: nextExercises },
+        };
       });
     },
-    [selectedDate, persistOwnDayLog],
+    [state, selectedDate, persistOwnDayLog],
   );
 
   const handleToggleWholeSession = useCallback(
     (dateKey: string, period: SessionPeriod) => {
+      if (!state?.currentUser) return;
+      const activeExercises = getActiveExercises(state.exercises);
+      const me = state.currentUser;
+
       persistOwnDayLog(dateKey, (currentDay) => {
-        const done = isSessionComplete(currentDay[period]);
+        const alreadyDone = isSessionComplete(currentDay[period], activeExercises);
+        if (alreadyDone) {
+          const remaining = { ...currentDay[period].exercises };
+          for (const ex of activeExercises) {
+            delete remaining[ex.id];
+          }
+          return { ...currentDay, [period]: { exercises: remaining } };
+        }
+        const nowIso = new Date().toISOString();
+        const nextExercises = { ...currentDay[period].exercises };
+        for (const ex of activeExercises) {
+          const prev = nextExercises[ex.id];
+          const { target } = getUserExerciseTarget(me, ex, dateKey);
+          nextExercises[ex.id] = {
+            completed: true,
+            target: prev?.completed && prev.target > 0 ? prev.target : target,
+            completedAt: prev?.completedAt ?? nowIso,
+          };
+        }
         return {
           ...currentDay,
-          [period]: done
-            ? { pullUps: false, hang: false, pushUps: false }
-            : {
-                pullUps: true,
-                hang: true,
-                pushUps: true,
-                completedAt: new Date().toISOString(),
-              },
+          [period]: { exercises: nextExercises, completedAt: nowIso },
         };
       });
     },
-    [persistOwnDayLog],
+    [state, persistOwnDayLog],
   );
 
-  const handleLogHangFromTimer = useCallback(
-    (period: SessionPeriod) => {
+  const handleLogTimedExercise = useCallback(
+    (period: SessionPeriod, exerciseId: string) => {
+      if (!state?.currentUser) return;
+      const ex = state.exercises.find((e) => e.id === exerciseId);
+      if (!ex) return;
+      const { target } = getUserExerciseTarget(state.currentUser, ex, selectedDate);
+
       persistOwnDayLog(selectedDate, (currentDay) => {
-        const nextSession = { ...currentDay[period], hang: true };
-        if (isSessionComplete(nextSession)) {
-          nextSession.completedAt = new Date().toISOString();
-        }
-        return { ...currentDay, [period]: nextSession };
+        const nextExercises = {
+          ...currentDay[period].exercises,
+          [exerciseId]: {
+            completed: true,
+            target,
+            completedAt: new Date().toISOString(),
+          },
+        };
+        return {
+          ...currentDay,
+          [period]: { ...currentDay[period], exercises: nextExercises },
+        };
       });
     },
-    [selectedDate, persistOwnDayLog],
+    [state, selectedDate, persistOwnDayLog],
   );
 
   const handleLogin = useCallback(async (username: string, password: string) => {
@@ -216,6 +267,7 @@ export function App() {
       role: string;
       color: string;
       inviteCode?: string;
+      baselines: Record<string, number>;
     }) => {
       const board = await registerAccount(input);
       setState(board);
@@ -239,6 +291,7 @@ export function App() {
       name?: string;
       role?: string;
       color?: string;
+      baselines?: Record<string, number>;
       currentPassword?: string;
       newPassword?: string;
     }) => {
@@ -258,6 +311,37 @@ export function App() {
     [],
   );
 
+  const handleCreateExercise = useCallback(
+    async (input: {
+      name: string;
+      unit: ExerciseUnit;
+      defaultBaseline: number;
+      weeklyIncrement: number;
+    }) => {
+      const board = await createExercise(input);
+      setState(board);
+      setSyncStatus('saved');
+    },
+    [],
+  );
+
+  const handleUpdateExercise = useCallback(
+    async (
+      exerciseId: string,
+      patch: {
+        name?: string;
+        defaultBaseline?: number;
+        weeklyIncrement?: number;
+        active?: boolean;
+      },
+    ) => {
+      const board = await updateExercise(exerciseId, patch);
+      setState(board);
+      setSyncStatus('saved');
+    },
+    [],
+  );
+
   const handleAdminDeleteUser = useCallback(async (userId: string) => {
     const board = await adminDeleteUser(userId);
     setState(board);
@@ -267,7 +351,7 @@ export function App() {
   const rankedStats = useMemo(() => {
     if (!state) return [];
     const list = state.members.map((member) =>
-      computeMemberStats(member, state.logs, todayKey, state.settings, 'month'),
+      computeMemberStats(member, state.exercises, state.logs, todayKey, state.settings, 'month'),
     );
     return sortLeaderboard(list);
   }, [state, todayKey]);
@@ -286,7 +370,11 @@ export function App() {
               <h1>Could not connect to Bar Club server</h1>
               <p className="panel-sub">{loadError}</p>
               <div style={{ marginTop: 12 }}>
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => void hydrate()}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void hydrate()}
+                >
                   Retry
                 </button>
               </div>
@@ -321,7 +409,8 @@ export function App() {
     <div className="app-shell">
       <Header
         clubName={state.clubName}
-        targets={state.settings.targets}
+        exercises={state.exercises}
+        todayKey={todayKey}
         activeView={activeView}
         onChangeView={(view) => {
           setActiveView(view);
@@ -343,6 +432,7 @@ export function App() {
             <AuthPanel
               isFirstSetup={needsFirstSetup}
               requiresInviteCode={Boolean(state.settings.hasInviteCode)}
+              exercises={state.exercises}
               onLogin={handleLogin}
               onRegister={handleRegister}
               onCancel={needsFirstSetup ? undefined : () => setShowAuthCard(false)}
@@ -356,14 +446,14 @@ export function App() {
               <SessionConsole
                 currentUser={currentUser}
                 currentStats={currentStats}
+                exercises={state.exercises}
                 selectedDate={selectedDate}
                 todayKey={todayKey}
                 dayLog={ownDayLog}
-                targets={state.settings.targets}
                 onSelectDate={handleSelectDate}
                 onToggleExercise={handleToggleExercise}
                 onToggleWholeSession={(period) => handleToggleWholeSession(selectedDate, period)}
-                onLogHangFromTimer={handleLogHangFromTimer}
+                onLogTimedExercise={handleLogTimedExercise}
                 onOpenAuth={() => setShowAuthCard(true)}
               />
 
@@ -434,11 +524,14 @@ export function App() {
         {activeView === 'account' && (
           <AccountSettingsView
             state={state}
+            todayKey={todayKey}
             onLogin={handleLogin}
             onRegister={handleRegister}
             onLogout={handleLogout}
             onUpdateProfile={handleUpdateProfile}
             onUpdateSettings={handleUpdateSettings}
+            onCreateExercise={handleCreateExercise}
+            onUpdateExercise={handleUpdateExercise}
             onAdminResetPassword={async (userId, pw) => {
               await adminResetPassword(userId, pw);
             }}

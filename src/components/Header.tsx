@@ -1,5 +1,10 @@
-import type { AppView, Member, RoutineTargets } from '../types';
-import { getInitials } from '../lib/stats';
+import type { AppView, ExerciseDefinition, Member } from '../types';
+import {
+  formatExerciseAmount,
+  getActiveExercises,
+  getInitials,
+  getUserExerciseTarget,
+} from '../lib/stats';
 import {
   BarLogoIcon,
   CalendarIcon,
@@ -11,7 +16,8 @@ import {
 
 interface HeaderProps {
   clubName: string;
-  targets: RoutineTargets;
+  exercises: ExerciseDefinition[];
+  todayKey: string;
   activeView: AppView;
   onChangeView: (view: AppView) => void;
   currentUser: Member | null;
@@ -30,7 +36,8 @@ const NAV_ITEMS: Array<{ id: AppView; label: string; Icon: typeof CalendarIcon }
 
 export function Header({
   clubName,
-  targets,
+  exercises,
+  todayKey,
   activeView,
   onChangeView,
   currentUser,
@@ -39,6 +46,15 @@ export function Header({
   onOpenAuth,
   onLogout,
 }: HeaderProps) {
+  const activeExercises = getActiveExercises(exercises);
+  const formulaSummary = activeExercises
+    .slice(0, 4)
+    .map((ex) => {
+      const { target } = getUserExerciseTarget(currentUser, ex, todayKey);
+      return `${formatExerciseAmount(target, ex.unit)} ${ex.name}`;
+    })
+    .join(' · ');
+
   const syncLabel =
     syncStatus === 'saving'
       ? 'Saving…'
@@ -62,7 +78,8 @@ export function Header({
             <span className="brand-copy">
               <span className="brand-name">{clubName}</span>
               <span className="brand-formula">
-                {targets.pullUps} pull-ups · {targets.hangSeconds}s hang · {targets.pushUps} push-ups
+                {formulaSummary}
+                {activeExercises.length > 4 ? ` +${activeExercises.length - 4}` : ''} · 3×/day
               </span>
             </span>
           </button>
@@ -112,11 +129,7 @@ export function Header({
                 </span>
                 <span className="user-pill-name">{currentUser.name}</span>
               </button>
-              <button
-                type="button"
-                className="user-signout-btn"
-                onClick={onLogout}
-              >
+              <button type="button" className="user-signout-btn" onClick={onLogout}>
                 Sign out
               </button>
             </div>

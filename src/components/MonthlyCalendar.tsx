@@ -1,13 +1,15 @@
-import type { AppState, Member } from '../types';
+import type { AppState, Member, SessionPeriod } from '../types';
+import { SESSION_PERIODS } from '../types';
 import {
   formatMonthHeading,
   formatShortDate,
   getMonthCalendarGrid,
 } from '../lib/dates';
 import {
+  getActiveExercises,
   getDayLog,
   getInitials,
-  getSessionProgress,
+  getSlotStatus,
   isSessionComplete,
 } from '../lib/stats';
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from './Icons';
@@ -28,6 +30,7 @@ interface MonthlyCalendarProps {
 }
 
 const WEEKDAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+const SLOT_SHORT: Record<SessionPeriod, string> = { am: 'AM', pm: 'PM', night: 'NT' };
 
 export function MonthlyCalendar({
   state,
@@ -44,6 +47,7 @@ export function MonthlyCalendar({
   onFocusMember,
 }: MonthlyCalendarProps) {
   const cells = getMonthCalendarGrid(year, monthIndex);
+  const activeExercises = getActiveExercises(state.exercises);
   const memberCount = state.members.length;
   const weekdayOnly = state.settings.schedule === 'weekdays';
   const effectiveScope = calendarScope === 'member' && focusedMember ? 'member' : 'office';
@@ -63,8 +67,12 @@ export function MonthlyCalendar({
               PM
             </span>
             <span className="legend-item">
+              <span className="legend-swatch is-night" />
+              Night
+            </span>
+            <span className="legend-item">
               <span className="legend-swatch is-full" />
-              Full Day
+              3/3
             </span>
           </div>
         </div>
@@ -137,11 +145,12 @@ export function MonthlyCalendar({
 
             if (effectiveScope === 'member' && focusedMember) {
               const log = getDayLog(state.logs, focusedMember.id, cell.dateKey);
-              const amDone = isSessionComplete(log.am);
-              const pmDone = isSessionComplete(log.pm);
-              const amPartial = getSessionProgress(log.am);
-              const pmPartial = getSessionProgress(log.pm);
-              const full = amDone && pmDone;
+              const statuses = {
+                am: getSlotStatus(log.am, activeExercises),
+                pm: getSlotStatus(log.pm, activeExercises),
+                night: getSlotStatus(log.night, activeExercises),
+              };
+              const full = statuses.am.done && statuses.pm.done && statuses.night.done;
 
               return (
                 <button
@@ -159,48 +168,50 @@ export function MonthlyCalendar({
                     .filter(Boolean)
                     .join(' ')}
                   onClick={() => onSelectDate(cell.dateKey)}
-                  aria-label={`${formatShortDate(cell.dateKey)}: AM ${amDone ? 'done' : `${amPartial}/3`}, PM ${pmDone ? 'done' : `${pmPartial}/3`}`}
+                  aria-label={`${formatShortDate(cell.dateKey)}: AM ${statuses.am.done ? 'done' : `${statuses.am.completedCount}/${statuses.am.totalCount}`}, PM ${statuses.pm.done ? 'done' : `${statuses.pm.completedCount}/${statuses.pm.totalCount}`}, Night ${statuses.night.done ? 'done' : `${statuses.night.completedCount}/${statuses.night.totalCount}`}`}
                 >
                   <div className="cal-cell-top">
                     <span className="cal-day-num">{cell.dayNumber}</span>
                     {full && (
-                      <span className="cal-full-stamp" title="Full day complete">
+                      <span className="cal-full-stamp" title="All 3 sessions complete">
                         <CheckIcon size={10} />
                       </span>
                     )}
                   </div>
 
-                  <div className="cal-split-bars">
-                    <span
-                      className={`cal-half is-am ${amDone ? 'is-done' : amPartial > 0 ? 'is-partial' : ''}`}
-                      title={`AM: ${amPartial}/3`}
-                    >
-                      {amDone ? 'AM' : amPartial > 0 ? `${amPartial}/3` : ''}
-                    </span>
-                    <span
-                      className={`cal-half is-pm ${pmDone ? 'is-done' : pmPartial > 0 ? 'is-partial' : ''}`}
-                      title={`PM: ${pmPartial}/3`}
-                    >
-                      {pmDone ? 'PM' : pmPartial > 0 ? `${pmPartial}/3` : ''}
-                    </span>
+                  <div className="cal-split-bars is-three">
+                    {SESSION_PERIODS.map((slot) => {
+                      const st = statuses[slot];
+                      return (
+                        <span
+                          key={slot}
+                          className={`cal-half is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''}`}
+                          title={`${SLOT_SHORT[slot]}: ${st.completedCount}/${st.totalCount}`}
+                        >
+                          {st.done ? SLOT_SHORT[slot] : st.completedCount > 0 ? st.completedCount : ''}
+                        </span>
+                      );
+                    })}
                   </div>
                 </button>
               );
             }
 
-            let amCount = 0;
-            let pmCount = 0;
+            const counts: Record<SessionPeriod, number> = { am: 0, pm: 0, night: 0 };
             let fullCount = 0;
             for (const member of state.members) {
               const log = getDayLog(state.logs, member.id, cell.dateKey);
-              const a = isSessionComplete(log.am);
-              const p = isSessionComplete(log.pm);
-              if (a) amCount += 1;
-              if (p) pmCount += 1;
-              if (a && p) fullCount += 1;
+              const a = isSessionComplete(log.am, activeExercises);
+              const p = isSessionComplete(log.pm, activeExercises);
+              const n = isSessionComplete(log.night, activeExercises);
+              if (a) counts.am += 1;
+              if (p) counts.pm += 1;
+              if (n) counts.night += 1;
+              if (a && p && n) fullCount += 1;
             }
-            const totalPossible = Math.max(1, memberCount * 2);
-            const ratio = (amCount + pmCount) / totalPossible;
+            const totalDone = counts.am + counts.pm + counts.night;
+            const totalPossible = Math.max(1, memberCount * 3);
+            const ratio = totalDone / totalPossible;
 
             return (
               <button
@@ -218,36 +229,30 @@ export function MonthlyCalendar({
                   .filter(Boolean)
                   .join(' ')}
                 onClick={() => onSelectDate(cell.dateKey)}
-                aria-label={`${formatShortDate(cell.dateKey)}: ${amCount}/${memberCount} AM, ${pmCount}/${memberCount} PM`}
+                aria-label={`${formatShortDate(cell.dateKey)}: ${counts.am}/${memberCount} AM, ${counts.pm}/${memberCount} PM, ${counts.night}/${memberCount} Night`}
               >
                 <div className="cal-cell-top">
                   <span className="cal-day-num">{cell.dayNumber}</span>
-                  {amCount + pmCount > 0 && (
+                  {totalDone > 0 && (
                     <span className="cal-office-pct">{Math.round(ratio * 100)}%</span>
                   )}
                 </div>
 
                 <div className="cal-office-bars">
-                  <div className="cal-office-row">
-                    <span className="cal-office-lbl is-am">AM</span>
-                    <div className="cal-office-track">
-                      <div
-                        className="cal-office-fill is-am"
-                        style={{ width: `${memberCount ? (amCount / memberCount) * 100 : 0}%` }}
-                      />
+                  {SESSION_PERIODS.map((slot) => (
+                    <div key={slot} className="cal-office-row">
+                      <span className={`cal-office-lbl is-${slot}`}>{SLOT_SHORT[slot]}</span>
+                      <div className="cal-office-track">
+                        <div
+                          className={`cal-office-fill is-${slot}`}
+                          style={{
+                            width: `${memberCount ? (counts[slot] / memberCount) * 100 : 0}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="cal-office-num">{counts[slot]}</span>
                     </div>
-                    <span className="cal-office-num">{amCount}</span>
-                  </div>
-                  <div className="cal-office-row">
-                    <span className="cal-office-lbl is-pm">PM</span>
-                    <div className="cal-office-track">
-                      <div
-                        className="cal-office-fill is-pm"
-                        style={{ width: `${memberCount ? (pmCount / memberCount) * 100 : 0}%` }}
-                      />
-                    </div>
-                    <span className="cal-office-num">{pmCount}</span>
-                  </div>
+                  ))}
                 </div>
               </button>
             );
@@ -260,9 +265,7 @@ export function MonthlyCalendar({
           <span className="day-inspector-date">
             {formatShortDate(selectedDate)} · Office Breakdown
           </span>
-          <span className="day-inspector-hint">
-            Click a teammate to inspect their calendar
-          </span>
+          <span className="day-inspector-hint">Click a teammate to inspect their calendar</span>
         </div>
         <div className="day-inspector-roster">
           {state.members.length === 0 ? (
@@ -270,10 +273,6 @@ export function MonthlyCalendar({
           ) : (
             state.members.map((member) => {
               const log = getDayLog(state.logs, member.id, selectedDate);
-              const amDone = isSessionComplete(log.am);
-              const pmDone = isSessionComplete(log.pm);
-              const amProg = getSessionProgress(log.am);
-              const pmProg = getSessionProgress(log.pm);
               const isFocused = member.id === focusedMember?.id;
 
               return (
@@ -292,16 +291,17 @@ export function MonthlyCalendar({
                   </span>
                   <span className="inspector-name">{member.name}</span>
                   <span className="inspector-pills">
-                    <span
-                      className={`mini-pill is-am ${amDone ? 'is-done' : amProg > 0 ? 'is-partial' : ''}`}
-                    >
-                      AM{amDone ? '' : amProg > 0 ? ` ${amProg}/3` : ''}
-                    </span>
-                    <span
-                      className={`mini-pill is-pm ${pmDone ? 'is-done' : pmProg > 0 ? 'is-partial' : ''}`}
-                    >
-                      PM{pmDone ? '' : pmProg > 0 ? ` ${pmProg}/3` : ''}
-                    </span>
+                    {SESSION_PERIODS.map((slot) => {
+                      const st = getSlotStatus(log[slot], activeExercises);
+                      return (
+                        <span
+                          key={slot}
+                          className={`mini-pill is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''}`}
+                        >
+                          {SLOT_SHORT[slot]}
+                        </span>
+                      );
+                    })}
                   </span>
                 </button>
               );

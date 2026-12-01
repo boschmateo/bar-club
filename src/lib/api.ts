@@ -1,4 +1,11 @@
-import type { AppState, ClubSettings, DayLog } from '../types';
+import type {
+  AppState,
+  ClubSettings,
+  DayLog,
+  ExerciseIconKind,
+  ExerciseUnit,
+  SessionPeriod,
+} from '../types';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -45,6 +52,7 @@ export function registerAccount(payload: {
   role: string;
   color: string;
   inviteCode?: string;
+  baselines: Record<string, number>;
 }): Promise<AppState> {
   return requestJson<AppState>('/api/auth/register', {
     method: 'POST',
@@ -60,6 +68,7 @@ export function updateProfile(payload: {
   name?: string;
   role?: string;
   color?: string;
+  baselines?: Record<string, number>;
   currentPassword?: string;
   newPassword?: string;
 }): Promise<AppState> {
@@ -71,11 +80,11 @@ export function updateProfile(payload: {
 
 export function saveDayLog(
   dateKey: string,
-  dayLog: DayLog,
+  slots: Record<SessionPeriod, Record<string, boolean>>,
 ): Promise<{ ok: boolean; dateKey: string; dayLog: DayLog }> {
   return requestJson(`/api/logs/${dateKey}`, {
     method: 'PUT',
-    body: JSON.stringify(dayLog),
+    body: JSON.stringify(slots),
   });
 }
 
@@ -83,6 +92,35 @@ export function updateClubSettings(
   patch: Partial<ClubSettings> & { clubName?: string },
 ): Promise<AppState> {
   return requestJson<AppState>('/api/settings', {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export function createExercise(payload: {
+  name: string;
+  unit: ExerciseUnit;
+  defaultBaseline: number;
+  weeklyIncrement: number;
+  icon?: ExerciseIconKind;
+}): Promise<AppState> {
+  return requestJson<AppState>('/api/exercises', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateExercise(
+  exerciseId: string,
+  patch: {
+    name?: string;
+    unit?: ExerciseUnit;
+    defaultBaseline?: number;
+    weeklyIncrement?: number;
+    active?: boolean;
+  },
+): Promise<AppState> {
+  return requestJson<AppState>(`/api/exercises/${encodeURIComponent(exerciseId)}`, {
     method: 'PATCH',
     body: JSON.stringify(patch),
   });

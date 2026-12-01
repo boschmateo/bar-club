@@ -16,6 +16,7 @@
   z-index: 40;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-hairline);
+  padding-top: env(safe-area-inset-top);
 }
 
 .topbar-inner {
@@ -263,6 +264,82 @@
   transform: none;
 }
 
+/* Personalized baseline editor box ----------------------------------------- */
+.baseline-box {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.baseline-box-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.baseline-box-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.baseline-box-note {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.baseline-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.baseline-field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.increment-tag {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--emerald-ink);
+  background: var(--emerald-soft);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.unit-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.unit-input-wrap .text-input {
+  padding-right: 44px;
+}
+
+.unit-suffix {
+  position: absolute;
+  right: 10px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.roster-item.is-archived {
+  opacity: 0.58;
+}
+
 /* Demo banner -------------------------------------------------------------- */
 .demo-strip {
   background: var(--bg-subtle);
@@ -293,7 +370,7 @@
   width: 100%;
   max-width: 1320px;
   margin: 0 auto;
-  padding: 20px 20px 44px;
+  padding: 20px 20px calc(44px + env(safe-area-inset-bottom));
   flex: 1;
 }
 
@@ -636,6 +713,16 @@ h3 {
   border: 1px solid var(--emerald-border);
 }
 
+.status-tag.is-week {
+  background: var(--night-soft);
+  color: var(--night-ink);
+  border: 1px solid var(--night-border);
+}
+
+.progression-hint {
+  color: var(--ink-muted);
+}
+
 .date-nav {
   display: inline-flex;
   align-items: center;
@@ -649,16 +736,20 @@ h3 {
   border-bottom: 1px solid var(--border-hairline);
 }
 
+.session-split-grid.is-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .session-panel {
-  padding: 16px 20px 18px;
+  padding: 15px 16px 17px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 11px;
   transition: background var(--dur-base) var(--ease-out);
 }
 
-.session-panel:first-child {
-  border-right: 1px solid var(--border-hairline);
+.session-panel + .session-panel {
+  border-left: 1px solid var(--border-hairline);
 }
 
 .session-panel.is-am.is-complete {
@@ -667,6 +758,10 @@ h3 {
 
 .session-panel.is-pm.is-complete {
   background: linear-gradient(180deg, rgba(255, 240, 235, 0.56) 0%, #ffffff 100%);
+}
+
+.session-panel.is-night.is-complete {
+  background: linear-gradient(180deg, rgba(241, 238, 255, 0.62) 0%, #ffffff 100%);
 }
 
 .session-head {
@@ -701,6 +796,11 @@ h3 {
 .period-badge.is-pm {
   background: var(--pm-soft);
   color: var(--pm-ink);
+}
+
+.period-badge.is-night {
+  background: var(--night-soft);
+  color: var(--night-ink);
 }
 
 .session-count {
@@ -756,6 +856,23 @@ h3 {
 
 .session-master-btn.is-pm.is-checked:hover:not(:disabled) {
   background: var(--pm-solid-hover);
+  color: #ffffff;
+}
+
+.session-master-btn.is-night:hover:not(:disabled) {
+  border-color: var(--night-solid);
+  color: var(--night-ink);
+  background: var(--night-soft);
+}
+
+.session-master-btn.is-night.is-checked {
+  background: var(--night-solid);
+  border-color: var(--night-solid);
+  color: #ffffff;
+}
+
+.session-master-btn.is-night.is-checked:hover:not(:disabled) {
+  background: var(--night-solid-hover);
   color: #ffffff;
 }
 
@@ -828,6 +945,16 @@ h3 {
   border-color: var(--pm-solid);
 }
 
+.session-panel.is-night .exercise-row.is-checked {
+  background: var(--night-soft);
+  border-color: var(--night-border);
+}
+
+.session-panel.is-night .exercise-row.is-checked .exercise-check {
+  background: var(--night-solid);
+  border-color: var(--night-solid);
+}
+
 .exercise-icon {
   color: var(--ink-secondary);
   flex-shrink: 0;
@@ -853,6 +980,10 @@ h3 {
 
 .session-panel.is-pm .exercise-row.is-checked .exercise-state {
   color: var(--pm-ink);
+}
+
+.session-panel.is-night .exercise-row.is-checked .exercise-state {
+  color: var(--night-ink);
 }
 
 /* Integrated 60s Hang Stopwatch -------------------------------------------- */
@@ -915,6 +1046,20 @@ h3 {
 .mini-seg.is-active.is-pm {
   background: var(--pm-solid);
   color: #ffffff;
+}
+
+.mini-seg.is-active.is-night {
+  background: var(--night-solid);
+  color: #ffffff;
+}
+
+.timer-ex-select {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 2px 6px;
 }
 
 .hang-timer-prefs {
@@ -1073,6 +1218,10 @@ h3 {
   background: var(--pm-solid);
 }
 
+.legend-swatch.is-night {
+  background: var(--night-solid);
+}
+
 .legend-swatch.is-full {
   background: var(--emerald-solid);
 }
@@ -1202,15 +1351,20 @@ h3 {
   gap: 3px;
 }
 
+.cal-split-bars.is-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+}
+
 .cal-half {
   height: 22px;
   border-radius: 4px;
   background: var(--bg-subtle);
   border: 1px solid var(--border-hairline);
   font-family: var(--font-display);
-  font-size: 0.68rem;
+  font-size: 0.65rem;
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1240,6 +1394,18 @@ h3 {
   background: var(--pm-soft);
   border-color: var(--pm-border);
   color: var(--pm-ink);
+}
+
+.cal-half.is-night.is-done {
+  background: var(--night-solid);
+  border-color: var(--night-solid);
+  color: #ffffff;
+}
+
+.cal-half.is-night.is-partial {
+  background: var(--night-soft);
+  border-color: var(--night-border);
+  color: var(--night-ink);
 }
 
 /* Office Overview calendar cells */
@@ -1278,9 +1444,13 @@ h3 {
   color: var(--pm-ink);
 }
 
+.cal-office-lbl.is-night {
+  color: var(--night-ink);
+}
+
 .cal-office-track {
   flex: 1;
-  height: 6px;
+  height: 5px;
   border-radius: 999px;
   background: var(--bg-subtle);
   overflow: hidden;
@@ -1297,6 +1467,10 @@ h3 {
 
 .cal-office-fill.is-pm {
   background: var(--pm-solid);
+}
+
+.cal-office-fill.is-night {
+  background: var(--night-solid);
 }
 
 .cal-office-num {
@@ -1400,6 +1574,16 @@ h3 {
 .mini-pill.is-pm.is-partial {
   background: var(--pm-soft);
   color: var(--pm-ink);
+}
+
+.mini-pill.is-night.is-done {
+  background: var(--night-solid);
+  color: #ffffff;
+}
+
+.mini-pill.is-night.is-partial {
+  background: var(--night-soft);
+  color: var(--night-ink);
 }
 
 /* Side Rail: Roll Call & Streak Standings ---------------------------------- */
@@ -1533,6 +1717,18 @@ h3 {
   color: var(--pm-ink);
 }
 
+.slot-pill.is-night.is-done {
+  background: var(--night-solid);
+  border-color: var(--night-solid);
+  color: #ffffff;
+}
+
+.slot-pill.is-night.is-partial {
+  background: var(--night-soft);
+  border-color: var(--night-border);
+  color: var(--night-ink);
+}
+
 /* Standings Ledger */
 .rank-num {
   width: 22px;
@@ -1593,6 +1789,11 @@ h3 {
   background: var(--border-hairline);
 }
 
+.recent-day.is-three {
+  grid-template-columns: repeat(3, 1fr);
+  width: 27px;
+}
+
 .recent-half {
   background: var(--bg-subtle);
 }
@@ -1611,6 +1812,14 @@ h3 {
 
 .recent-half.is-pm.is-partial {
   background: #e99a82;
+}
+
+.recent-half.is-night.is-done {
+  background: var(--night-solid);
+}
+
+.recent-half.is-night.is-partial {
+  background: #b6a5f4;
 }
 
 .streak-readout {
@@ -1810,6 +2019,11 @@ h3 {
   margin: 0 auto;
 }
 
+.matrix-tile.is-three {
+  grid-template-columns: repeat(3, 1fr);
+  width: 58px;
+}
+
 .matrix-tile.is-full {
   border-color: var(--emerald-solid);
   background: var(--emerald-soft);
@@ -1853,6 +2067,16 @@ h3 {
 .matrix-half.is-pm.is-partial {
   background: var(--pm-soft);
   color: var(--pm-ink);
+}
+
+.matrix-half.is-night.is-done {
+  background: var(--night-solid);
+  color: #ffffff;
+}
+
+.matrix-half.is-night.is-partial {
+  background: var(--night-soft);
+  color: var(--night-ink);
 }
 
 .matrix-col-stat,
@@ -1932,6 +2156,11 @@ h3 {
 .highlight-icon.is-pm {
   background: var(--pm-soft);
   color: var(--pm-ink);
+}
+
+.highlight-icon.is-night {
+  background: var(--night-soft);
+  color: var(--night-ink);
 }
 
 .highlight-icon.is-ink {
@@ -2446,13 +2675,14 @@ h3 {
     padding: 14px 14px 36px;
   }
 
-  .session-split-grid {
+  .session-split-grid,
+  .session-split-grid.is-three {
     grid-template-columns: 1fr;
   }
 
-  .session-panel:first-child {
-    border-right: 0;
-    border-bottom: 1px solid var(--border-hairline);
+  .session-panel + .session-panel {
+    border-left: 0;
+    border-top: 1px solid var(--border-hairline);
   }
 
   .cal-cell {

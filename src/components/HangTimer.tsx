@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { SessionPeriod } from '../types';
+import type { DayLog, ExerciseDefinition, Member, SessionPeriod } from '../types';
+import { SESSION_PERIODS } from '../types';
 import { playTimerCue } from '../lib/audio';
+import { getUserExerciseTarget } from '../lib/stats';
 import {
   CheckIcon,
   PauseIcon,
@@ -12,20 +14,38 @@ import {
 } from './Icons';
 
 interface HangTimerProps {
-  targetSeconds: number;
+  timedExercises: ExerciseDefinition[];
+  currentUser: Member | null;
+  selectedDate: string;
+  dayLog: DayLog;
   defaultPeriod: SessionPeriod;
-  amHangDone: boolean;
-  pmHangDone: boolean;
-  onLogHang: (period: SessionPeriod) => void;
+  canEdit: boolean;
+  onLogTimedExercise: (period: SessionPeriod, exerciseId: string) => void;
 }
 
+const SLOT_LABELS: Record<SessionPeriod, string> = {
+  am: 'AM',
+  pm: 'PM',
+  night: 'Night',
+};
+
 export function HangTimer({
-  targetSeconds,
+  timedExercises,
+  currentUser,
+  selectedDate,
+  dayLog,
   defaultPeriod,
-  amHangDone,
-  pmHangDone,
-  onLogHang,
+  canEdit,
+  onLogTimedExercise,
 }: HangTimerProps) {
+  const [selectedExId, setSelectedExId] = useState<string>(timedExercises[0]?.id ?? '');
+  const activeExercise =
+    timedExercises.find((e) => e.id === selectedExId) ?? timedExercises[0] ?? null;
+
+  const targetSeconds = activeExercise
+    ? getUserExerciseTarget(currentUser, activeExercise, selectedDate).target
+    : 60;
+
   const totalMs = Math.max(5, targetSeconds) * 1000;
   const [remainingMs, setRemainingMs] = useState(totalMs);
   const [running, setRunning] = useState(false);
@@ -38,23 +58,21 @@ export function HangTimer({
   const lastCueSecondRef = useRef<number | null>(null);
   const halfwayFiredRef = useRef(false);
 
-  // Sync target period when user switches AM/PM state while timer is idle.
   useEffect(() => {
     if (!running && !completed) {
       setTargetPeriod(defaultPeriod);
     }
   }, [defaultPeriod, running, completed]);
 
-  // Reset if the club's hang target seconds changed while idle.
   useEffect(() => {
     if (!running) {
       setRemainingMs(Math.max(5, targetSeconds) * 1000);
       setCompleted(false);
     }
-  }, [targetSeconds, running]);
+  }, [targetSeconds, activeExercise?.id, running]);
 
   useEffect(() => {
-    if (!running) return;
+    if (!running || !activeExercise) return;
     endTimeRef.current = performance.now() + remainingMs;
     let rafId = 0;
 
@@ -80,11 +98,9 @@ export function HangTimer({
       if (left <= 0) {
         setRunning(false);
         setCompleted(true);
-        if (soundEnabled) {
-          playTimerCue('complete');
-        }
-        if (autoLog) {
-          onLogHang(targetPeriod);
+        if (soundEnabled) playTimerCue('complete');
+        if (autoLog && canEdit) {
+          onLogTimedExercise(targetPeriod, activeExercise.id);
         }
         return;
       }
@@ -94,9 +110,10 @@ export function HangTimer({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-    // Intentionally run RAF loop on running transitions only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running]);
+
+  if (!activeExercise) return null;
 
   const handleToggle = () => {
     if (running) {
@@ -109,9 +126,7 @@ export function HangTimer({
       halfwayFiredRef.current = false;
       lastCueSecondRef.current = null;
     }
-    if (soundEnabled) {
-      playTimerCue('start');
-    }
+    if (soundEnabled) playTimerCue('start');
     setRunning(true);
   };
 
@@ -125,52 +140,68 @@ export function HangTimer({
 
   const progress = Math.min(1, Math.max(0, 1 - remainingMs / totalMs));
   const secondsDisplay = (remainingMs / 1000).toFixed(1).padStart(4, '0');
-  const currentPeriodDone = targetPeriod === 'am' ? amHangDone : pmHangDone;
+  const currentPeriodDone = Boolean(dayLog[targetPeriod].exercises[activeExercise.id]?.completed);
 
   return (
     <div
       className={`hang-timer ${running ? 'is-running' : ''} ${completed ? 'is-complete' : ''}`}
-      aria-label="Dead hang countdown timer"
+      aria-label={`${activeExercise.name} countdown timer`}
     >
       <div className="hang-timer-top">
         <div className="hang-timer-title">
           <StopwatchIcon size={16} />
-          <span>{targetSeconds}s Dead Hang Stopwatch</span>
-          <div className="hang-period-toggle" role="group" aria-label="Target session for hang timer">
-            <button
-              type="button"
-              className={`mini-seg ${targetPeriod === 'am' ? 'is-active is-am' : ''}`}
-              onClick={() => setTargetPeriod('am')}
+          {timedExercises.length > 1 ? (
+            <select
+              className="timer-ex-select"
+              value={activeExercise.id}
+              onChange={(e) => setSelectedExId(e.target.value)}
               disabled={running}
+              aria-label="Timed exercise"
             >
-              AM
-            </button>
-            <button
-              type="button"
-              className={`mini-seg ${targetPeriod === 'pm' ? 'is-active is-pm' : ''}`}
-              onClick={() => setTargetPeriod('pm')}
-              disabled={running}
-            >
-              PM
-            </button>
+              {timedExercises.map((ex) => (
+                <option key={ex.id} value={ex.id}>
+                  {getUserExerciseTarget(currentUser, ex, selectedDate).target}s {ex.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span>
+              {targetSeconds}s {activeExercise.name} Stopwatch
+            </span>
+          )}
+
+          <div className="hang-period-toggle" role="group" aria-label="Target session for stopwatch">
+            {SESSION_PERIODS.map((slot) => (
+              <button
+                key={slot}
+                type="button"
+                className={`mini-seg ${targetPeriod === slot ? `is-active is-${slot}` : ''}`}
+                onClick={() => setTargetPeriod(slot)}
+                disabled={running}
+              >
+                {SLOT_LABELS[slot]}
+              </button>
+            ))}
           </div>
         </div>
 
         <div className="hang-timer-prefs">
-          <label className="hang-autolog">
-            <input
-              type="checkbox"
-              checked={autoLog}
-              onChange={(e) => setAutoLog(e.target.checked)}
-            />
-            <span>Auto-check {targetPeriod.toUpperCase()} hang</span>
-          </label>
+          {canEdit && (
+            <label className="hang-autolog">
+              <input
+                type="checkbox"
+                checked={autoLog}
+                onChange={(e) => setAutoLog(e.target.checked)}
+              />
+              <span>Auto-check {SLOT_LABELS[targetPeriod]}</span>
+            </label>
+          )}
           <button
             type="button"
             className="icon-btn"
             onClick={() => setSoundEnabled((v) => !v)}
             aria-label={soundEnabled ? 'Mute timer audio cues' : 'Unmute timer audio cues'}
-            title={soundEnabled ? 'Audio cues on (30s, 3-2-1, bell)' : 'Audio muted'}
+            title={soundEnabled ? 'Audio cues on (halfway, 3-2-1, bell)' : 'Audio muted'}
           >
             {soundEnabled ? <VolumeOnIcon size={15} /> : <VolumeOffIcon size={15} />}
           </button>
@@ -191,10 +222,7 @@ export function HangTimer({
             aria-valuemax={targetSeconds}
             aria-valuenow={Math.round(progress * targetSeconds)}
           >
-            <div
-              className="hang-track-fill"
-              style={{ transform: `scaleX(${progress})` }}
-            />
+            <div className="hang-track-fill" style={{ transform: `scaleX(${progress})` }} />
           </div>
           <div className="hang-track-labels">
             <span>0s</span>
@@ -210,7 +238,15 @@ export function HangTimer({
             onClick={handleToggle}
           >
             {running ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
-            <span>{running ? 'Pause' : completed ? 'Go Again' : remainingMs < totalMs ? 'Resume' : 'Start Hang'}</span>
+            <span>
+              {running
+                ? 'Pause'
+                : completed
+                  ? 'Go Again'
+                  : remainingMs < totalMs
+                    ? 'Resume'
+                    : 'Start'}
+            </span>
           </button>
 
           <button
@@ -218,7 +254,7 @@ export function HangTimer({
             className="btn btn-ghost"
             onClick={handleReset}
             disabled={!running && remainingMs === totalMs && !completed}
-            aria-label="Reset hang timer"
+            aria-label="Reset stopwatch"
           >
             <ResetIcon size={14} />
           </button>
@@ -229,17 +265,17 @@ export function HangTimer({
         <div className="hang-complete-bar" role="status">
           <span className="hang-complete-msg">
             <CheckIcon size={14} />
-            {autoLog || currentPeriodDone
-              ? `${targetSeconds}s hang locked in for ${targetPeriod.toUpperCase()}.`
+            {(autoLog && canEdit) || currentPeriodDone
+              ? `${targetSeconds}s ${activeExercise.name} logged for ${SLOT_LABELS[targetPeriod]}.`
               : `${targetSeconds}s complete.`}
           </span>
-          {!currentPeriodDone && (
+          {canEdit && !currentPeriodDone && (
             <button
               type="button"
               className="btn btn-emerald-sm"
-              onClick={() => onLogHang(targetPeriod)}
+              onClick={() => onLogTimedExercise(targetPeriod, activeExercise.id)}
             >
-              Mark {targetPeriod.toUpperCase()} Hang Done
+              Mark {SLOT_LABELS[targetPeriod]} Done
             </button>
           )}
         </div>

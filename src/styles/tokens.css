@@ -26,6 +26,12 @@
   --pm-border: #f8c6b6;
   --pm-ink: #9e300f;
 
+  --night-solid: #5b3fd9;
+  --night-solid-hover: #4a31b8;
+  --night-soft: #f1eeff;
+  --night-border: #cfc4fa;
+  --night-ink: #4329b5;
+
   --emerald-solid: #147d55;
   --emerald-solid-hover: #0f6644;
   --emerald-soft: #e7f6ef;
@@ -73,6 +79,7 @@ body {
   font-size: 0.9375rem;
   line-height: 1.45;
   caret-color: var(--am-solid);
+  -webkit-tap-highlight-color: transparent;
 }
 
 ::selection {

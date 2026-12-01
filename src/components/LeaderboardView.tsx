@@ -1,15 +1,19 @@
 import { useMemo, useState } from 'react';
 import type { AppState, LeaderboardPeriod } from '../types';
-import { addDays, formatDuration, formatShortDate, isWeekendKey } from '../lib/dates';
+import { addDays, formatShortDate, isWeekendKey } from '../lib/dates';
 import {
   computeMemberStats,
   computeTeamTotals,
+  formatExerciseAmount,
+  formatExerciseTotal,
+  getActiveExercises,
+  getCompletedSessionsForDay,
   getDayLog,
   getInitials,
-  isSessionComplete,
+  getUserExerciseTarget,
   sortLeaderboard,
 } from '../lib/stats';
-import { FlameIcon, SunAmIcon, SunsetPmIcon, TrophyIcon } from './Icons';
+import { FlameIcon, MoonNightIcon, SunAmIcon, SunsetPmIcon } from './Icons';
 
 interface LeaderboardViewProps {
   state: AppState;
@@ -18,7 +22,7 @@ interface LeaderboardViewProps {
   onSelectMember: (memberId: string) => void;
 }
 
-type SortKey = 'streak' | 'sessions' | 'consistency' | 'pullUps' | 'best';
+type SortKey = 'streak' | 'sessions' | 'consistency' | 'best';
 
 export function LeaderboardView({
   state,
@@ -30,16 +34,17 @@ export function LeaderboardView({
   const [sortBy, setSortBy] = useState<SortKey>('streak');
   const [heatmapTarget, setHeatmapTarget] = useState<string>('office');
 
+  const activeExercises = useMemo(() => getActiveExercises(state.exercises), [state.exercises]);
+
   const stats = useMemo(() => {
     const raw = state.members.map((m) =>
-      computeMemberStats(m, state.logs, todayKey, state.settings, period),
+      computeMemberStats(m, state.exercises, state.logs, todayKey, state.settings, period),
     );
     const baseSorted = sortLeaderboard(raw);
     if (sortBy === 'streak') return baseSorted;
     return [...baseSorted].sort((a, b) => {
       if (sortBy === 'sessions') return b.totalSessions - a.totalSessions;
       if (sortBy === 'consistency') return b.consistencyPct - a.consistencyPct;
-      if (sortBy === 'pullUps') return b.pullUps - a.pullUps;
       if (sortBy === 'best') return b.bestStreak - a.bestStreak;
       return 0;
     });
@@ -53,13 +58,11 @@ export function LeaderboardView({
   const streakLeader = [...stats].sort((a, b) => b.currentStreak - a.currentStreak)[0];
   const morningLeader = [...stats].sort((a, b) => b.amSessions - a.amSessions)[0];
   const afternoonLeader = [...stats].sort((a, b) => b.pmSessions - a.pmSessions)[0];
-  const consistencyLeader = [...stats].sort((a, b) => b.consistencyPct - a.consistencyPct)[0];
+  const nightLeader = [...stats].sort((a, b) => b.nightSessions - a.nightSessions)[0];
 
-  // Next clean team milestone for Pull-ups (multiples of 500)
-  const pullUpGoal = Math.max(500, Math.ceil((teamTotals.pullUps + 1) / 500) * 500);
-  const pullUpGoalPct = Math.min(100, Math.round((teamTotals.pullUps / pullUpGoal) * 100));
+  const sessionGoal = Math.max(50, Math.ceil((teamTotals.totalSessions + 1) / 50) * 50);
+  const sessionGoalPct = Math.min(100, Math.round((teamTotals.totalSessions / sessionGoal) * 100));
 
-  // Build 13-week (91-day) heatmap grid ending on today
   const heatmapDays = useMemo(() => {
     const days: string[] = [];
     for (let i = 90; i >= 0; i--) {
@@ -73,13 +76,12 @@ export function LeaderboardView({
 
   return (
     <div className="leaderboard-layout">
-      {/* Top Strip: Office Milestones & Collective Goal */}
       <section className="panel milestones-panel" aria-label="Office highlights">
         <div className="panel-head">
           <div>
             <h1>Office Standings &amp; Records</h1>
             <p className="panel-sub">
-              Friendly rivalry plus shared team volume ({periodLabel}).
+              Everyone is ranked on streaks &amp; consistency against their own progressive targets ({periodLabel}).
             </p>
           </div>
 
@@ -143,15 +145,15 @@ export function LeaderboardView({
           </div>
 
           <div className="highlight-cell">
-            <span className="highlight-icon is-ink">
-              <TrophyIcon size={15} />
+            <span className="highlight-icon is-night">
+              <MoonNightIcon size={15} />
             </span>
             <div className="highlight-copy">
-              <span className="highlight-label">Most Consistent</span>
+              <span className="highlight-label">Night Finisher</span>
               <span className="highlight-value">
-                {consistencyLeader && consistencyLeader.consistencyPct > 0
-                  ? `${consistencyLeader.member.name} · ${consistencyLeader.consistencyPct}%`
-                  : '—'}
+                {nightLeader && nightLeader.nightSessions > 0
+                  ? `${nightLeader.member.name} · ${nightLeader.nightSessions} Night`
+                  : 'No Night sets yet'}
               </span>
             </div>
           </div>
@@ -162,23 +164,27 @@ export function LeaderboardView({
             <span className="office-goal-title">
               Shared Office Target ({periodLabel}):{' '}
               <strong>
-                {teamTotals.pullUps.toLocaleString()} / {pullUpGoal.toLocaleString()} pull-ups
+                {teamTotals.totalSessions.toLocaleString()} / {sessionGoal.toLocaleString()} completed sets
               </strong>
             </span>
             <span className="office-goal-stats">
-              {formatDuration(teamTotals.hangSeconds)} hanging · {teamTotals.pushUps.toLocaleString()} push-ups · {teamTotals.totalSessions} total sets
+              {activeExercises
+                .map(
+                  (ex) =>
+                    `${formatExerciseTotal(teamTotals.exerciseTotals[ex.id] ?? 0, ex.unit)} ${ex.name.toLowerCase()}`,
+                )
+                .join(' · ')}
             </span>
           </div>
           <div className="office-goal-track">
             <div
               className="office-goal-fill"
-              style={{ transform: `scaleX(${pullUpGoalPct / 100})` }}
+              style={{ transform: `scaleX(${sessionGoalPct / 100})` }}
             />
           </div>
         </div>
       </section>
 
-      {/* Main Sortable Standings Table */}
       <section className="panel standings-table-panel" aria-label="Full leaderboard table">
         <div className="table-scroll">
           <table className="data-table">
@@ -210,21 +216,13 @@ export function LeaderboardView({
                     className={`sort-th ${sortBy === 'sessions' ? 'is-sorted' : ''}`}
                     onClick={() => setSortBy('sessions')}
                   >
-                    Sets (AM / PM)
+                    Sets (AM/PM/NT)
                   </button>
                 </th>
-                <th>Full Days</th>
-                <th>
-                  <button
-                    type="button"
-                    className={`sort-th ${sortBy === 'pullUps' ? 'is-sorted' : ''}`}
-                    onClick={() => setSortBy('pullUps')}
-                  >
-                    Pull-ups
-                  </button>
-                </th>
-                <th>Hang Time</th>
-                <th>Push-ups</th>
+                <th>3/3 Days</th>
+                {activeExercises.map((ex) => (
+                  <th key={ex.id}>{ex.name}</th>
+                ))}
                 <th>
                   <button
                     type="button"
@@ -239,6 +237,13 @@ export function LeaderboardView({
             <tbody>
               {stats.map((row, idx) => {
                 const isMe = row.member.id === activeMemberId;
+                const currentTargetLine = activeExercises
+                  .map((ex) => {
+                    const { target } = getUserExerciseTarget(row.member, ex, todayKey);
+                    return formatExerciseAmount(target, ex.unit);
+                  })
+                  .join(' / ');
+
                 return (
                   <tr key={row.member.id} className={isMe ? 'is-active-row' : ''}>
                     <td className="num-col rank-col">{idx + 1}</td>
@@ -258,7 +263,9 @@ export function LeaderboardView({
                         <span>
                           <strong>{row.member.name}</strong>
                           {isMe && <span className="you-tag">You</span>}
-                          <span className="table-role">{row.member.role}</span>
+                          <span className="table-role">
+                            {row.member.role} · This wk: {currentTargetLine}
+                          </span>
                         </span>
                       </button>
                     </td>
@@ -272,13 +279,15 @@ export function LeaderboardView({
                     <td className="num-col">
                       <strong>{row.totalSessions}</strong>{' '}
                       <span className="muted-split">
-                        ({row.amSessions}/{row.pmSessions})
+                        ({row.amSessions}/{row.pmSessions}/{row.nightSessions})
                       </span>
                     </td>
                     <td className="num-col">{row.fullDays}</td>
-                    <td className="num-col">{row.pullUps.toLocaleString()}</td>
-                    <td className="num-col">{formatDuration(row.hangSeconds)}</td>
-                    <td className="num-col">{row.pushUps.toLocaleString()}</td>
+                    {activeExercises.map((ex) => (
+                      <td key={ex.id} className="num-col">
+                        {formatExerciseTotal(row.exerciseTotals[ex.id] ?? 0, ex.unit)}
+                      </td>
+                    ))}
                     <td className="num-col">
                       <div className="consistency-cell">
                         <div className="consistency-bar">
@@ -298,14 +307,11 @@ export function LeaderboardView({
         </div>
       </section>
 
-      {/* 90-Day Season Heatmap */}
       <section className="panel heatmap-panel" aria-label="90-day activity heatmap">
         <div className="panel-head">
           <div>
             <h2>90-Day Consistency Map</h2>
-            <p className="panel-sub">
-              Every square is one day over the past 13 weeks.
-            </p>
+            <p className="panel-sub">Every square is one day over the past 13 weeks.</p>
           </div>
           <div className="heatmap-select-wrap">
             <label className="sr-only" htmlFor="heatmap-person">
@@ -335,21 +341,20 @@ export function LeaderboardView({
 
             if (heatmapTarget === 'office') {
               let done = 0;
-              const max = Math.max(1, state.members.length * 2);
+              const max = Math.max(1, state.members.length * 3);
               for (const m of state.members) {
-                const d = getDayLog(state.logs, m.id, dateKey);
-                if (isSessionComplete(d.am)) done += 1;
-                if (isSessionComplete(d.pm)) done += 1;
+                done += getCompletedSessionsForDay(getDayLog(state.logs, m.id, dateKey), activeExercises);
               }
               const pct = done / max;
-              level = done === 0 ? 0 : pct >= 0.8 ? 4 : pct >= 0.5 ? 3 : pct >= 0.25 ? 2 : 1;
+              level = done === 0 ? 0 : pct >= 0.85 ? 4 : pct >= 0.55 ? 3 : pct >= 0.25 ? 2 : 1;
               title = `${formatShortDate(dateKey)}: ${done}/${max} office sessions`;
             } else {
-              const d = getDayLog(state.logs, heatmapTarget, dateKey);
-              const am = isSessionComplete(d.am);
-              const pm = isSessionComplete(d.pm);
-              level = am && pm ? 4 : am ? 2 : pm ? 3 : 0;
-              title = `${formatShortDate(dateKey)}: ${am && pm ? 'Full Day (AM+PM)' : am ? 'AM only' : pm ? 'PM only' : 'Rest / No log'}`;
+              const count = getCompletedSessionsForDay(
+                getDayLog(state.logs, heatmapTarget, dateKey),
+                activeExercises,
+              );
+              level = count === 3 ? 4 : count === 2 ? 3 : count === 1 ? 2 : 0;
+              title = `${formatShortDate(dateKey)}: ${count}/3 sessions`;
             }
 
             return (
@@ -363,13 +368,12 @@ export function LeaderboardView({
         </div>
 
         <div className="heatmap-legend">
-          <span>Less</span>
+          <span>Rest</span>
           <span className="heat-cell lvl-0" />
-          <span className="heat-cell lvl-1" />
           <span className="heat-cell lvl-2" />
           <span className="heat-cell lvl-3" />
           <span className="heat-cell lvl-4" />
-          <span>Full Day</span>
+          <span>3/3 Sweep</span>
         </div>
       </section>
     </div>

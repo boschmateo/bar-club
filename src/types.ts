@@ -1,25 +1,50 @@
-export type SessionPeriod = 'am' | 'pm';
+export type SessionPeriod = 'am' | 'pm' | 'night';
 
-export type ExerciseKey = 'pullUps' | 'hang' | 'pushUps';
+export const SESSION_PERIODS: readonly SessionPeriod[] = ['am', 'pm', 'night'];
 
 export type StreakSchedule = 'weekdays' | 'everyday';
 
-export type StreakRule = 'full' | 'any';
+export type StreakRule = 'full' | 'two' | 'any';
+
+export type ExerciseUnit = 'reps' | 'seconds';
+
+export type ExerciseIconKind = 'pullup' | 'hang' | 'pushup' | 'generic';
 
 export type AppView = 'board' | 'matrix' | 'leaderboard' | 'account';
 
 export type LeaderboardPeriod = 'week' | 'month' | 'all';
 
+export interface ExerciseDefinition {
+  id: string;
+  name: string;
+  unit: ExerciseUnit;
+  defaultBaseline: number;
+  weeklyIncrement: number;
+  icon: ExerciseIconKind;
+  sortOrder: number;
+  active: boolean;
+}
+
+export interface UserExerciseTarget {
+  baseline: number;
+  startedAt: string; // YYYY-MM-DD
+}
+
+export interface ExerciseLogEntry {
+  completed: boolean;
+  target: number;
+  completedAt?: string;
+}
+
 export interface SessionLog {
-  pullUps: boolean;
-  hang: boolean;
-  pushUps: boolean;
+  exercises: Record<string, ExerciseLogEntry>;
   completedAt?: string;
 }
 
 export interface DayLog {
   am: SessionLog;
   pm: SessionLog;
+  night: SessionLog;
 }
 
 export interface Member {
@@ -30,31 +55,32 @@ export interface Member {
   color: string;
   isAdmin: boolean;
   joinedAt: string; // YYYY-MM-DD
-}
-
-export interface RoutineTargets {
-  pullUps: number;
-  hangSeconds: number;
-  pushUps: number;
+  targets: Record<string, UserExerciseTarget>;
 }
 
 export interface ClubSettings {
   schedule: StreakSchedule;
   streakRule: StreakRule;
-  targets: RoutineTargets;
   hasInviteCode?: boolean;
   inviteCode?: string;
 }
 
 export interface AppState {
-  version: 2;
+  version: 3;
   clubName: string;
   updatedAt: string;
   settings: ClubSettings;
+  exercises: ExerciseDefinition[];
   members: Member[];
   /** logs[memberId][YYYY-MM-DD] */
   logs: Record<string, Record<string, DayLog>>;
   currentUser: Member | null;
+}
+
+export interface SlotStatus {
+  done: boolean;
+  completedCount: number;
+  totalCount: number;
 }
 
 export interface MemberStats {
@@ -63,26 +89,20 @@ export interface MemberStats {
   bestStreak: number;
   qualifiedToday: boolean;
   streakAtRiskToday: boolean;
-  todayAmDone: boolean;
-  todayPmDone: boolean;
-  todayAmPartial: number;
-  todayPmPartial: number;
+  todaySlots: Record<SessionPeriod, SlotStatus>;
   totalSessions: number;
   amSessions: number;
   pmSessions: number;
+  nightSessions: number;
   fullDays: number;
   activeDays: number;
   requiredDaysInPeriod: number;
   consistencyPct: number;
-  pullUps: number;
-  hangSeconds: number;
-  pushUps: number;
+  /** exerciseTotals[exerciseId] = total reps or total seconds logged in period */
+  exerciseTotals: Record<string, number>;
   recentFive: Array<{
     dateKey: string;
-    amDone: boolean;
-    pmDone: boolean;
-    amPartial: number;
-    pmPartial: number;
+    slots: Record<SessionPeriod, SlotStatus>;
     isWeekend: boolean;
   }>;
 }
@@ -90,11 +110,10 @@ export interface MemberStats {
 export interface TeamTotals {
   totalSessions: number;
   fullDays: number;
-  pullUps: number;
-  hangSeconds: number;
-  pushUps: number;
+  exerciseTotals: Record<string, number>;
   todayAmCount: number;
   todayPmCount: number;
+  todayNightCount: number;
   todayFullCount: number;
 }
 

@@ -1,4 +1,5 @@
 import type { SVGProps } from 'react';
+import type { ExerciseIconKind } from '../types';
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
 
@@ -61,6 +62,33 @@ export function PushUpIcon({ size = 16, ...props }: IconProps) {
   );
 }
 
+export function RepBadgeIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M4 12h16" />
+      <path d="M7 8v8" />
+      <path d="M17 8v8" />
+      <path d="M4.5 9.5v5" />
+      <path d="M19.5 9.5v5" />
+    </svg>
+  );
+}
+
+export function ExerciseGlyph({
+  kind,
+  size = 15,
+  className,
+}: {
+  kind: ExerciseIconKind;
+  size?: number;
+  className?: string;
+}) {
+  if (kind === 'pullup') return <PullUpIcon size={size} className={className} />;
+  if (kind === 'hang') return <StopwatchIcon size={size} className={className} />;
+  if (kind === 'pushup') return <PushUpIcon size={size} className={className} />;
+  return <RepBadgeIcon size={size} className={className} />;
+}
+
 export function SunAmIcon({ size = 16, ...props }: IconProps) {
   return (
     <svg {...base(size)} {...props}>
@@ -80,6 +108,14 @@ export function SunsetPmIcon({ size = 16, ...props }: IconProps) {
       <path d="M7 17a5 5 0 0 1 10 0" />
       <path d="M12 6v5" />
       <path d="M9.5 8.5L12 11l2.5-2.5" />
+    </svg>
+  );
+}
+
+export function MoonNightIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z" />
     </svg>
   );
 }
@@ -162,14 +198,6 @@ export function ChevronRightIcon({ size = 16, ...props }: IconProps) {
   );
 }
 
-export function ChevronDownIcon({ size = 14, ...props }: IconProps) {
-  return (
-    <svg {...base(size)} {...props}>
-      <path d="M6 9l6 6 6-6" />
-    </svg>
-  );
-}
-
 export function PlayIcon({ size = 15, ...props }: IconProps) {
   return (
     <svg {...base(size)} {...props}>
@@ -240,16 +268,6 @@ export function DownloadIcon({ size = 15, ...props }: IconProps) {
     <svg {...base(size)} {...props}>
       <path d="M12 4v11" />
       <path d="M8 11l4 4 4-4" />
-      <path d="M4 19h16" />
-    </svg>
-  );
-}
-
-export function UploadIcon({ size = 15, ...props }: IconProps) {
-  return (
-    <svg {...base(size)} {...props}>
-      <path d="M12 15V4" />
-      <path d="M8 8l4-4 4 4" />
       <path d="M4 19h16" />
     </svg>
   );

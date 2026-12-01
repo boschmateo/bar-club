@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { AppState, MemberStats, SessionPeriod } from '../types';
+import { SESSION_PERIODS } from '../types';
 import {
   formatMonthHeading,
   formatShortDate,
@@ -9,7 +10,7 @@ import {
   isWeekendKey,
   parseDateKey,
 } from '../lib/dates';
-import { getDayLog, getInitials, getSessionProgress, isSessionComplete } from '../lib/stats';
+import { getActiveExercises, getDayLog, getInitials, getSlotStatus } from '../lib/stats';
 import { CheckIcon, FlameIcon } from './Icons';
 
 interface WallMatrixProps {
@@ -20,6 +21,8 @@ interface WallMatrixProps {
   onToggleOwnSession: (dateKey: string, period: SessionPeriod) => void;
   onInspectMemberOnBoard: (dateKey: string, memberId: string) => void;
 }
+
+const SLOT_NAMES: Record<SessionPeriod, string> = { am: 'AM', pm: 'PM', night: 'Night' };
 
 export function WallMatrix({
   state,
@@ -32,6 +35,7 @@ export function WallMatrix({
   const [rangeMode, setRangeMode] = useState<'recent14' | 'month'>('recent14');
   const [showWeekends, setShowWeekends] = useState(state.settings.schedule === 'everyday');
 
+  const activeExercises = getActiveExercises(state.exercises);
   const todayParsed = parseDateKey(todayKey);
   const currentYear = todayParsed.getFullYear();
   const currentMonth = todayParsed.getMonth();
@@ -53,7 +57,7 @@ export function WallMatrix({
               ? `Last ${dateKeys.length} ${showWeekends ? 'days' : 'office days'} side by side.`
               : `${formatMonthHeading(currentYear, currentMonth)} to date.`}{' '}
             {currentUserId
-              ? 'Click any AM or PM half on your highlighted row to toggle.'
+              ? 'Click any AM, PM, or Night slice on your highlighted row to toggle.'
               : 'Sign in to toggle your own sessions directly from the grid.'}
           </p>
         </div>
@@ -146,11 +150,11 @@ export function WallMatrix({
 
                   {dateKeys.map((dateKey) => {
                     const log = getDayLog(state.logs, item.member.id, dateKey);
-                    const amDone = isSessionComplete(log.am);
-                    const pmDone = isSessionComplete(log.pm);
-                    const amProg = getSessionProgress(log.am);
-                    const pmProg = getSessionProgress(log.pm);
-                    const full = amDone && pmDone;
+                    const amSt = getSlotStatus(log.am, activeExercises);
+                    const pmSt = getSlotStatus(log.pm, activeExercises);
+                    const ntSt = getSlotStatus(log.night, activeExercises);
+                    const statuses = { am: amSt, pm: pmSt, night: ntSt };
+                    const full = amSt.done && pmSt.done && ntSt.done;
                     const wknd = isWeekendKey(dateKey);
 
                     return (
@@ -158,27 +162,29 @@ export function WallMatrix({
                         key={dateKey}
                         className={`matrix-cell-day ${dateKey === todayKey ? 'is-today' : ''} ${wknd ? 'is-weekend' : ''}`}
                       >
-                        <div className={`matrix-tile ${full ? 'is-full' : ''}`}>
-                          <button
-                            type="button"
-                            className={`matrix-half is-am ${amDone ? 'is-done' : amProg > 0 ? 'is-partial' : ''} ${!isMe ? 'is-readonly' : ''}`}
-                            disabled={!isMe}
-                            onClick={() => isMe && onToggleOwnSession(dateKey, 'am')}
-                            title={`${item.member.name} · ${formatShortDate(dateKey)} AM: ${amDone ? 'Complete' : `${amProg}/3`}${isMe ? ' (click to toggle)' : ''}`}
-                            aria-label={`${item.member.name} morning session for ${formatShortDate(dateKey)}`}
-                          >
-                            {amDone ? <CheckIcon size={10} /> : amProg > 0 ? amProg : ''}
-                          </button>
-                          <button
-                            type="button"
-                            className={`matrix-half is-pm ${pmDone ? 'is-done' : pmProg > 0 ? 'is-partial' : ''} ${!isMe ? 'is-readonly' : ''}`}
-                            disabled={!isMe}
-                            onClick={() => isMe && onToggleOwnSession(dateKey, 'pm')}
-                            title={`${item.member.name} · ${formatShortDate(dateKey)} PM: ${pmDone ? 'Complete' : `${pmProg}/3`}${isMe ? ' (click to toggle)' : ''}`}
-                            aria-label={`${item.member.name} afternoon session for ${formatShortDate(dateKey)}`}
-                          >
-                            {pmDone ? <CheckIcon size={10} /> : pmProg > 0 ? pmProg : ''}
-                          </button>
+                        <div className={`matrix-tile is-three ${full ? 'is-full' : ''}`}>
+                          {SESSION_PERIODS.map((slot) => {
+                            const st = statuses[slot];
+                            return (
+                              <button
+                                key={slot}
+                                type="button"
+                                className={`matrix-half is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''} ${!isMe ? 'is-readonly' : ''}`}
+                                disabled={!isMe}
+                                onClick={() => isMe && onToggleOwnSession(dateKey, slot)}
+                                title={`${item.member.name} · ${formatShortDate(dateKey)} ${SLOT_NAMES[slot]}: ${st.done ? 'Complete' : `${st.completedCount}/${st.totalCount}`}${isMe ? ' (click to toggle)' : ''}`}
+                                aria-label={`${item.member.name} ${SLOT_NAMES[slot]} session for ${formatShortDate(dateKey)}`}
+                              >
+                                {st.done ? (
+                                  <CheckIcon size={9} />
+                                ) : st.completedCount > 0 ? (
+                                  st.completedCount
+                                ) : (
+                                  ''
+                                )}
+                              </button>
+                            );
+                          })}
                         </div>
                       </td>
                     );
@@ -203,18 +209,22 @@ export function WallMatrix({
         <div className="calendar-legend">
           <span className="legend-item">
             <span className="legend-swatch is-am" />
-            Left = Morning (AM)
+            AM
           </span>
           <span className="legend-item">
             <span className="legend-swatch is-pm" />
-            Right = Afternoon (PM)
+            PM
+          </span>
+          <span className="legend-item">
+            <span className="legend-swatch is-night" />
+            Night
           </span>
           <span className="legend-item">
             <span className="legend-swatch is-full" />
-            Emerald border = Full Day (2/2)
+            Emerald border = 3/3 Sweep
           </span>
         </div>
-        <span className="matrix-tip">Each athlete can only toggle their own sessions.</span>
+        <span className="matrix-tip">Each person can only toggle their own sessions.</span>
       </div>
     </section>
   );

@@ -1,0 +1,25 @@
+{
+  "name": "Bar Club — Office Daily Challenge",
+  "short_name": "Bar Club",
+  "description": "Morning, Afternoon, and Night office pull-ups, dead hang, and push-ups tracker with personalized weekly progression and streaks.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F6F5F0",
+  "theme_color": "#F6F5F0",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

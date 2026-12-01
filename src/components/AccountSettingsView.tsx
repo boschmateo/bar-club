@@ -1,14 +1,27 @@
-import { useState } from 'react';
-import type { AppState, ClubSettings, Member } from '../types';
+import { useEffect, useState } from 'react';
+import type {
+  AppState,
+  ClubSettings,
+  ExerciseDefinition,
+  ExerciseUnit,
+  Member,
+} from '../types';
 import { MEMBER_PALETTE } from '../types';
 import { ApiError } from '../lib/api';
 import { getTodayKey } from '../lib/dates';
-import { getInitials } from '../lib/stats';
+import {
+  formatExerciseAmount,
+  formatWeeklyIncrement,
+  getActiveExercises,
+  getInitials,
+  getUserExerciseTarget,
+} from '../lib/stats';
 import { AuthPanel } from './AuthPanel';
-import { DownloadIcon, TrashIcon } from './Icons';
+import { DownloadIcon, PlusIcon, TrashIcon } from './Icons';
 
 interface AccountSettingsViewProps {
   state: AppState;
+  todayKey: string;
   onLogin: (username: string, password: string) => Promise<void>;
   onRegister: (input: {
     username: string;
@@ -17,16 +30,33 @@ interface AccountSettingsViewProps {
     role: string;
     color: string;
     inviteCode?: string;
+    baselines: Record<string, number>;
   }) => Promise<void>;
   onLogout: () => Promise<void>;
   onUpdateProfile: (patch: {
     name?: string;
     role?: string;
     color?: string;
+    baselines?: Record<string, number>;
     currentPassword?: string;
     newPassword?: string;
   }) => Promise<void>;
   onUpdateSettings: (patch: Partial<ClubSettings> & { clubName?: string }) => Promise<void>;
+  onCreateExercise: (input: {
+    name: string;
+    unit: ExerciseUnit;
+    defaultBaseline: number;
+    weeklyIncrement: number;
+  }) => Promise<void>;
+  onUpdateExercise: (
+    exerciseId: string,
+    patch: {
+      name?: string;
+      defaultBaseline?: number;
+      weeklyIncrement?: number;
+      active?: boolean;
+    },
+  ) => Promise<void>;
   onAdminResetPassword: (userId: string, newPassword: string) => Promise<void>;
   onAdminDeleteUser: (userId: string) => Promise<void>;
   onExportJson: () => Promise<unknown>;
@@ -34,35 +64,62 @@ interface AccountSettingsViewProps {
 
 export function AccountSettingsView({
   state,
+  todayKey,
   onLogin,
   onRegister,
   onLogout,
   onUpdateProfile,
   onUpdateSettings,
+  onCreateExercise,
+  onUpdateExercise,
   onAdminResetPassword,
   onAdminDeleteUser,
   onExportJson,
 }: AccountSettingsViewProps) {
   const me = state.currentUser;
+  const activeExercises = getActiveExercises(state.exercises);
 
   const [name, setName] = useState(me?.name ?? '');
   const [role, setRole] = useState(me?.role ?? '');
   const [color, setColor] = useState(me?.color ?? MEMBER_PALETTE[0]);
+  const [baselines, setBaselines] = useState<Record<string, number>>(() => {
+    const map: Record<string, number> = {};
+    for (const ex of state.exercises) {
+      map[ex.id] = me?.targets?.[ex.id]?.baseline ?? ex.defaultBaseline;
+    }
+    return map;
+  });
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [profileMsg, setProfileMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const [clubName, setClubName] = useState(state.clubName);
   const [inviteCode, setInviteCode] = useState(state.settings.inviteCode ?? '');
-  const [pullUps, setPullUps] = useState(state.settings.targets.pullUps);
-  const [hangSeconds, setHangSeconds] = useState(state.settings.targets.hangSeconds);
-  const [pushUps, setPushUps] = useState(state.settings.targets.pushUps);
   const [clubMsg, setClubMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  const [newExName, setNewExName] = useState('');
+  const [newExUnit, setNewExUnit] = useState<ExerciseUnit>('reps');
+  const [newExDefault, setNewExDefault] = useState(10);
+  const [newExInc, setNewExInc] = useState(1);
+  const [exMsg, setExMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const [resetUserId, setResetUserId] = useState<string | null>(null);
   const [tempPassword, setTempPassword] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [adminMsg, setAdminMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!me) return;
+    setBaselines((prev) => {
+      const next = { ...prev };
+      for (const ex of state.exercises) {
+        if (next[ex.id] === undefined) {
+          next[ex.id] = me.targets?.[ex.id]?.baseline ?? ex.defaultBaseline;
+        }
+      }
+      return next;
+    });
+  }, [me, state.exercises]);
 
   if (!me) {
     return (
@@ -70,6 +127,7 @@ export function AccountSettingsView({
         <AuthPanel
           isFirstSetup={state.members.length === 0}
           requiresInviteCode={Boolean(state.settings.hasInviteCode)}
+          exercises={state.exercises}
           onLogin={onLogin}
           onRegister={onRegister}
         />
@@ -85,11 +143,12 @@ export function AccountSettingsView({
         name: name.trim(),
         role: role.trim(),
         color,
+        baselines,
         ...(newPassword ? { currentPassword, newPassword } : {}),
       });
       setCurrentPassword('');
       setNewPassword('');
-      setProfileMsg({ kind: 'ok', text: 'Profile updated.' });
+      setProfileMsg({ kind: 'ok', text: 'Profile and personal targets saved.' });
     } catch (err) {
       setProfileMsg({
         kind: 'err',
@@ -102,11 +161,7 @@ export function AccountSettingsView({
     e.preventDefault();
     setClubMsg(null);
     try {
-      await onUpdateSettings({
-        clubName,
-        inviteCode,
-        targets: { pullUps, hangSeconds, pushUps },
-      });
+      await onUpdateSettings({ clubName, inviteCode });
       setClubMsg({ kind: 'ok', text: 'Club rules saved to SQLite.' });
     } catch (err) {
       setClubMsg({
@@ -124,6 +179,43 @@ export function AccountSettingsView({
       setClubMsg({
         kind: 'err',
         text: err instanceof ApiError ? err.message : 'Failed to update setting.',
+      });
+    }
+  };
+
+  const handleAddExercise = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setExMsg(null);
+    const trimmed = newExName.trim();
+    if (!trimmed) return;
+    try {
+      await onCreateExercise({
+        name: trimmed,
+        unit: newExUnit,
+        defaultBaseline: newExDefault,
+        weeklyIncrement: newExInc,
+      });
+      setNewExName('');
+      setExMsg({
+        kind: 'ok',
+        text: `Added "${trimmed}" to the daily routine for all teammates.`,
+      });
+    } catch (err) {
+      setExMsg({
+        kind: 'err',
+        text: err instanceof ApiError ? err.message : 'Could not add exercise.',
+      });
+    }
+  };
+
+  const handleToggleExerciseActive = async (ex: ExerciseDefinition) => {
+    setExMsg(null);
+    try {
+      await onUpdateExercise(ex.id, { active: !ex.active });
+    } catch (err) {
+      setExMsg({
+        kind: 'err',
+        text: err instanceof ApiError ? err.message : 'Could not update exercise.',
       });
     }
   };
@@ -169,7 +261,13 @@ export function AccountSettingsView({
               {isSelf && <span className="you-tag">You</span>}
             </div>
             <div className="roster-meta">
-              {member.role} · Joined {member.joinedAt}
+              {member.role} ·{' '}
+              {activeExercises
+                .map((ex) => {
+                  const { target } = getUserExerciseTarget(member, ex, todayKey);
+                  return `${formatExerciseAmount(target, ex.unit)} ${ex.name}`;
+                })
+                .join(' · ')}
             </div>
           </div>
         </div>
@@ -275,11 +373,11 @@ export function AccountSettingsView({
 
   return (
     <div className="settings-grid">
-      {/* Left column: Profile & Password */}
+      {/* Left column: My Profile & Personal Targets */}
       <section className="panel">
         <div className="panel-head">
           <div>
-            <h1>My Account</h1>
+            <h1>My Account &amp; Targets</h1>
             <p className="panel-sub">
               Signed in as <strong>@{me.username}</strong>
               {me.isAdmin ? ' · Club Admin' : ''}
@@ -313,6 +411,48 @@ export function AccountSettingsView({
                 maxLength={28}
               />
             </label>
+          </div>
+
+          <div className="baseline-box">
+            <div className="baseline-box-head">
+              <span className="baseline-box-title">My Starting Baselines (Week 1)</span>
+              <span className="baseline-box-note">
+                Your live target auto-climbs every Monday
+              </span>
+            </div>
+            <div className="baseline-grid">
+              {activeExercises.map((ex) => {
+                const live = getUserExerciseTarget(me, ex, todayKey);
+                return (
+                  <label key={ex.id} className="field">
+                    <span className="baseline-field-label">
+                      <span>{ex.name}</span>
+                      <span className="increment-tag">
+                        Now: {formatExerciseAmount(live.target, ex.unit)}
+                      </span>
+                    </span>
+                    <div className="unit-input-wrap">
+                      <input
+                        type="number"
+                        className="text-input num-input"
+                        min={1}
+                        max={600}
+                        value={baselines[ex.id] ?? ex.defaultBaseline}
+                        onChange={(e) =>
+                          setBaselines((prev) => ({
+                            ...prev,
+                            [ex.id]: Math.max(1, Number(e.target.value) || 1),
+                          }))
+                        }
+                      />
+                      <span className="unit-suffix">
+                        {ex.unit === 'seconds' ? 'sec' : 'reps'}
+                      </span>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
           </div>
 
           <div className="color-picker-row">
@@ -367,18 +507,22 @@ export function AccountSettingsView({
 
           <div>
             <button type="submit" className="btn btn-primary btn-sm">
-              Save Profile
+              Save Profile &amp; Baselines
             </button>
           </div>
         </form>
 
         <div className="hosting-box">
-          <h3>Database &amp; Export</h3>
+          <h3>Database Snapshot</h3>
           <p className="field-help">
-            All users, sessions, and daily AM/PM logs are stored in SQLite on your server.
+            All accounts, personalized targets, exercises, and AM/PM/Night logs live in SQLite.
           </p>
           <div style={{ marginTop: 10 }}>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleExport()}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => void handleExport()}
+            >
               <DownloadIcon size={14} />
               <span>Export JSON Snapshot</span>
             </button>
@@ -386,15 +530,129 @@ export function AccountSettingsView({
         </div>
       </section>
 
-      {/* Right column: Club Rules & Roster */}
+      {/* Right column: Exercises, Club Rules, Roster */}
       <div className="settings-stack">
         <section className="panel">
           <div className="panel-head">
             <div>
-              <h2>Club Rules &amp; Routine</h2>
+              <h2>Exercises &amp; Weekly Progression</h2>
               <p className="panel-sub">
                 {me.isAdmin
-                  ? 'Changes apply immediately to everyone’s streak calculation.'
+                  ? 'Add new movements anytime—every exercise steps up automatically on Mondays.'
+                  : 'Each Monday your personal targets increase by the weekly step below.'}
+              </p>
+            </div>
+            <span className="rule-badge">{activeExercises.length} active</span>
+          </div>
+
+          <ul className="roster-list">
+            {state.exercises.map((ex) => (
+              <li key={ex.id} className={`roster-item ${!ex.active ? 'is-archived' : ''}`}>
+                <div>
+                  <div className="roster-name">
+                    {ex.name}
+                    {!ex.active && <span className="you-tag">Archived</span>}
+                  </div>
+                  <div className="roster-meta">
+                    Default start: {formatExerciseAmount(ex.defaultBaseline, ex.unit)} ·{' '}
+                    {formatWeeklyIncrement(ex.weeklyIncrement, ex.unit)}
+                  </div>
+                </div>
+
+                {me.isAdmin && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    onClick={() => void handleToggleExerciseActive(ex)}
+                  >
+                    {ex.active ? 'Archive' : 'Restore'}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+
+          {me.isAdmin && (
+            <form className="add-member-form" onSubmit={handleAddExercise}>
+              <div className="form-row">
+                <label className="field">
+                  <span>New Exercise Name</span>
+                  <input
+                    type="text"
+                    className="text-input"
+                    placeholder="e.g. Dips, Plank, Squats"
+                    value={newExName}
+                    onChange={(e) => setNewExName(e.target.value)}
+                    maxLength={32}
+                    required
+                  />
+                </label>
+                <label className="field">
+                  <span>Measurement</span>
+                  <select
+                    className="select-input"
+                    value={newExUnit}
+                    onChange={(e) => {
+                      const u = e.target.value as ExerciseUnit;
+                      setNewExUnit(u);
+                      setNewExDefault(u === 'seconds' ? 30 : 10);
+                      setNewExInc(u === 'seconds' ? 5 : 1);
+                    }}
+                  >
+                    <option value="reps">Reps (count)</option>
+                    <option value="seconds">Seconds (uses Stopwatch)</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="form-row">
+                <label className="field">
+                  <span>Default Start ({newExUnit === 'seconds' ? 'sec' : 'reps'})</span>
+                  <input
+                    type="number"
+                    className="text-input num-input"
+                    min={1}
+                    max={600}
+                    value={newExDefault}
+                    onChange={(e) => setNewExDefault(Math.max(1, Number(e.target.value) || 1))}
+                  />
+                </label>
+                <label className="field">
+                  <span>Weekly Increase (+/{newExUnit === 'seconds' ? 'sec' : 'rep'} Mon)</span>
+                  <input
+                    type="number"
+                    className="text-input num-input"
+                    min={0}
+                    max={120}
+                    value={newExInc}
+                    onChange={(e) => setNewExInc(Math.max(0, Number(e.target.value) || 0))}
+                  />
+                </label>
+              </div>
+
+              {exMsg && (
+                <p className={`feedback-msg is-${exMsg.kind} inline-feedback`} role="status">
+                  {exMsg.text}
+                </p>
+              )}
+
+              <div>
+                <button type="submit" className="btn btn-primary btn-sm">
+                  <PlusIcon size={14} />
+                  <span>Add Exercise</span>
+                </button>
+              </div>
+            </form>
+          )}
+        </section>
+
+        <section className="panel">
+          <div className="panel-head">
+            <div>
+              <h2>Club Rules &amp; Join Code</h2>
+              <p className="panel-sub">
+                {me.isAdmin
+                  ? 'Controls how streaks and new signups work.'
                   : 'Managed by your club admin.'}
               </p>
             </div>
@@ -437,7 +695,7 @@ export function AccountSettingsView({
             </div>
 
             <div className="field">
-              <span>What Extends a Streak?</span>
+              <span>What Extends a Daily Streak?</span>
               <div className="seg-control seg-full">
                 <button
                   type="button"
@@ -445,7 +703,15 @@ export function AccountSettingsView({
                   className={`seg-btn ${state.settings.streakRule === 'full' ? 'is-active' : ''}`}
                   onClick={() => void handleQuickRule({ streakRule: 'full' })}
                 >
-                  Full Day (AM + PM)
+                  All 3 (AM+PM+Night)
+                </button>
+                <button
+                  type="button"
+                  disabled={!me.isAdmin}
+                  className={`seg-btn ${state.settings.streakRule === 'two' ? 'is-active' : ''}`}
+                  onClick={() => void handleQuickRule({ streakRule: 'two' })}
+                >
+                  At least 2/3
                 </button>
                 <button
                   type="button"
@@ -453,48 +719,9 @@ export function AccountSettingsView({
                   className={`seg-btn ${state.settings.streakRule === 'any' ? 'is-active' : ''}`}
                   onClick={() => void handleQuickRule({ streakRule: 'any' })}
                 >
-                  Any Session (AM or PM)
+                  Any 1+/3
                 </button>
               </div>
-            </div>
-
-            <div className="targets-row">
-              <label className="field">
-                <span>Pull-ups / set</span>
-                <input
-                  type="number"
-                  className="text-input num-input"
-                  min={1}
-                  max={100}
-                  disabled={!me.isAdmin}
-                  value={pullUps}
-                  onChange={(e) => setPullUps(Number(e.target.value))}
-                />
-              </label>
-              <label className="field">
-                <span>Hang (seconds)</span>
-                <input
-                  type="number"
-                  className="text-input num-input"
-                  min={5}
-                  max={600}
-                  disabled={!me.isAdmin}
-                  value={hangSeconds}
-                  onChange={(e) => setHangSeconds(Number(e.target.value))}
-                />
-              </label>
-              <label className="field">
-                <span>Push-ups / set</span>
-                <input
-                  type="number"
-                  className="text-input num-input"
-                  min={1}
-                  max={200}
-                  disabled={!me.isAdmin}
-                  value={pushUps}
-                  onChange={(e) => setPushUps(Number(e.target.value))}
-                />
-              </label>
             </div>
 
             {me.isAdmin && (
@@ -509,7 +736,7 @@ export function AccountSettingsView({
                   maxLength={40}
                 />
                 <span className="field-help">
-                  When set, new coworkers must enter this code to register on your public URL.
+                  When set, new coworkers must enter this code to create an account.
                 </span>
               </label>
             )}

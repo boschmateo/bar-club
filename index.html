@@ -2,8 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#F6F5F0" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Bar Club" />
     <title>Bar Club — Office Daily Pull-up, Hang &amp; Push-up Board</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -12,13 +20,6 @@
     />
   </head>
   <body>
-    <!--
-    THESIS: Office calisthenics timing sheet and split AM/PM wall tally board; refuses dark-mode neon gym clichés and SaaS KPI card walls.
-    OWN-WORLD: Architectural alabaster paper (#F6F5F0), crisp white operational surfaces (#FFFFFF), hairline ink dividers (#DDDAD2), Signal Cobalt for Morning AM (#1D5CE0), Track Vermilion for Afternoon PM (#D94B1F), and Court Emerald for full-day completion (#147D55), set in Barlow and Barlow Condensed with tabular numerals.
-    STORY: Teammates open the board at the bar twice daily, verify who is active today, run the built-in 60s hang timer, check off their 5 pull-ups / 60s hang / 10 push-ups in one tap, and track workday streaks across the calendar and wall matrix.
-    FIRST VIEWPORT: Sticky top bar with brand, view switcher, and active person selector; left column opens directly into Today's AM/PM Session Console with built-in 60s Hang Timer above the interactive split-cell Monthly Calendar; right column presents Today's Office Roll Call and live Streak Standings ledger.
-    FORM: Physical Gymnasium Wall Tally Board & Swiss Timing Sheet (Operate mode).
-    -->
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

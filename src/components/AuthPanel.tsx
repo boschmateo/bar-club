@@ -1,10 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { ExerciseDefinition } from '../types';
 import { MEMBER_PALETTE } from '../types';
 import { ApiError } from '../lib/api';
+import { formatWeeklyIncrement, getActiveExercises } from '../lib/stats';
 
 interface AuthPanelProps {
   isFirstSetup: boolean;
   requiresInviteCode: boolean;
+  exercises: ExerciseDefinition[];
   defaultMode?: 'login' | 'register';
   onLogin: (username: string, password: string) => Promise<void>;
   onRegister: (input: {
@@ -14,6 +17,7 @@ interface AuthPanelProps {
     role: string;
     color: string;
     inviteCode?: string;
+    baselines: Record<string, number>;
   }) => Promise<void>;
   onCancel?: () => void;
 }
@@ -21,11 +25,14 @@ interface AuthPanelProps {
 export function AuthPanel({
   isFirstSetup,
   requiresInviteCode,
+  exercises,
   defaultMode,
   onLogin,
   onRegister,
   onCancel,
 }: AuthPanelProps) {
+  const activeExercises = getActiveExercises(exercises);
+
   const [mode, setMode] = useState<'login' | 'register'>(
     isFirstSetup ? 'register' : (defaultMode ?? 'login'),
   );
@@ -35,8 +42,27 @@ export function AuthPanel({
   const [role, setRole] = useState('');
   const [color, setColor] = useState(MEMBER_PALETTE[0]);
   const [inviteCode, setInviteCode] = useState('');
+  const [baselines, setBaselines] = useState<Record<string, number>>(() => {
+    const initial: Record<string, number> = {};
+    for (const ex of activeExercises) {
+      initial[ex.id] = ex.defaultBaseline;
+    }
+    return initial;
+  });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setBaselines((prev) => {
+      const next = { ...prev };
+      for (const ex of activeExercises) {
+        if (next[ex.id] === undefined) {
+          next[ex.id] = ex.defaultBaseline;
+        }
+      }
+      return next;
+    });
+  }, [exercises]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,6 +79,7 @@ export function AuthPanel({
           role: role.trim() || 'Office',
           color,
           inviteCode: inviteCode.trim() || undefined,
+          baselines,
         });
       }
     } catch (err) {
@@ -75,10 +102,10 @@ export function AuthPanel({
           </h2>
           <p className="panel-sub">
             {isFirstSetup
-              ? 'You will be the club admin and can set streak rules or an optional join code.'
+              ? 'Set your starting numbers—you will be Club Admin and can add exercises or set a join code.'
               : mode === 'login'
-                ? 'Everyone logs their own AM and PM sets under their account.'
-                : 'Pick a username and password to track your streaks on the board.'}
+                ? 'Everyone logs their own Morning, Afternoon, and Night sessions.'
+                : 'Choose starting numbers that fit you. Consistency counts, not starting reps.'}
           </p>
         </div>
 
@@ -171,6 +198,46 @@ export function AuthPanel({
                   maxLength={28}
                 />
               </label>
+            </div>
+
+            <div className="baseline-box">
+              <div className="baseline-box-head">
+                <span className="baseline-box-title">Your Starting Targets (per set)</span>
+                <span className="baseline-box-note">
+                  Auto-increases every Monday · start where you can stay consistent
+                </span>
+              </div>
+              <div className="baseline-grid">
+                {activeExercises.map((ex) => (
+                  <label key={ex.id} className="field">
+                    <span className="baseline-field-label">
+                      <span>{ex.name}</span>
+                      <span className="increment-tag">
+                        {formatWeeklyIncrement(ex.weeklyIncrement, ex.unit)}
+                      </span>
+                    </span>
+                    <div className="unit-input-wrap">
+                      <input
+                        type="number"
+                        className="text-input num-input"
+                        min={1}
+                        max={600}
+                        required
+                        value={baselines[ex.id] ?? ex.defaultBaseline}
+                        onChange={(e) =>
+                          setBaselines((prev) => ({
+                            ...prev,
+                            [ex.id]: Math.max(1, Number(e.target.value) || 1),
+                          }))
+                        }
+                      />
+                      <span className="unit-suffix">
+                        {ex.unit === 'seconds' ? 'sec' : 'reps'}
+                      </span>
+                    </div>
+                  </label>
+                ))}
+              </div>
             </div>
 
             {requiresInviteCode && !isFirstSetup && (

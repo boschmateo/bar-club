@@ -1,6 +1,14 @@
-import type { AppState, MemberStats, TeamTotals } from '../types';
-import { formatDuration, formatShortDate } from '../lib/dates';
-import { getDayLog, getInitials, getSessionProgress, isSessionComplete } from '../lib/stats';
+import type { AppState, MemberStats, SessionPeriod, TeamTotals } from '../types';
+import { SESSION_PERIODS } from '../types';
+import { formatShortDate } from '../lib/dates';
+import {
+  formatExerciseTotal,
+  getActiveExercises,
+  getDayLog,
+  getInitials,
+  getSlotStatus,
+  isSessionComplete,
+} from '../lib/stats';
 import { CheckIcon, FlameIcon } from './Icons';
 
 interface SideRailProps {
@@ -14,6 +22,8 @@ interface SideRailProps {
   onOpenLeaderboard: () => void;
 }
 
+const SLOT_SHORT: Record<SessionPeriod, string> = { am: 'AM', pm: 'PM', night: 'NT' };
+
 export function SideRail({
   state,
   rankedStats,
@@ -24,25 +34,33 @@ export function SideRail({
   onSelectMember,
   onOpenLeaderboard,
 }: SideRailProps) {
+  const activeExercises = getActiveExercises(state.exercises);
   const isToday = selectedDate === todayKey;
 
-  let selectedAmDone = 0;
-  let selectedPmDone = 0;
+  const counts: Record<SessionPeriod, number> = { am: 0, pm: 0, night: 0 };
   for (const m of state.members) {
     const day = getDayLog(state.logs, m.id, selectedDate);
-    if (isSessionComplete(day.am)) selectedAmDone += 1;
-    if (isSessionComplete(day.pm)) selectedPmDone += 1;
+    for (const slot of SESSION_PERIODS) {
+      if (isSessionComplete(day[slot], activeExercises)) counts[slot] += 1;
+    }
   }
+
+  const ruleSubtitle =
+    state.settings.streakRule === 'full'
+      ? 'Requires all 3 (AM + PM + Night)'
+      : state.settings.streakRule === 'two'
+        ? 'Requires at least 2 of 3 sessions'
+        : 'Requires at least 1 session';
 
   return (
     <aside className="side-rail" aria-label="Office roll call and streak standings">
-      {/* Live Roll Call */}
       <section className="panel rollcall-panel">
         <div className="panel-head">
           <div>
             <h2>{isToday ? 'Today’s Roll Call' : formatShortDate(selectedDate)}</h2>
             <p className="panel-sub">
-              {selectedAmDone}/{state.members.length} AM · {selectedPmDone}/{state.members.length} PM checked in
+              {counts.am}/{state.members.length} AM · {counts.pm}/{state.members.length} PM ·{' '}
+              {counts.night}/{state.members.length} Night
             </p>
           </div>
           <span className="rule-badge">
@@ -53,10 +71,6 @@ export function SideRail({
         <ul className="rollcall-list">
           {rankedStats.map((item) => {
             const day = getDayLog(state.logs, item.member.id, selectedDate);
-            const amDone = isSessionComplete(day.am);
-            const pmDone = isSessionComplete(day.pm);
-            const amProg = getSessionProgress(day.am);
-            const pmProg = getSessionProgress(day.pm);
             const isActive = item.member.id === activeMemberId;
 
             return (
@@ -82,20 +96,25 @@ export function SideRail({
                   </span>
 
                   <span className="rollcall-badges">
-                    <span
-                      className={`slot-pill is-am ${amDone ? 'is-done' : amProg > 0 ? 'is-partial' : ''}`}
-                      title={`AM: ${amProg}/3`}
-                    >
-                      {amDone ? <CheckIcon size={11} /> : null}
-                      <span>{amDone ? 'AM' : amProg > 0 ? `${amProg}/3` : 'AM'}</span>
-                    </span>
-                    <span
-                      className={`slot-pill is-pm ${pmDone ? 'is-done' : pmProg > 0 ? 'is-partial' : ''}`}
-                      title={`PM: ${pmProg}/3`}
-                    >
-                      {pmDone ? <CheckIcon size={11} /> : null}
-                      <span>{pmDone ? 'PM' : pmProg > 0 ? `${pmProg}/3` : 'PM'}</span>
-                    </span>
+                    {SESSION_PERIODS.map((slot) => {
+                      const st = getSlotStatus(day[slot], activeExercises);
+                      return (
+                        <span
+                          key={slot}
+                          className={`slot-pill is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''}`}
+                          title={`${SLOT_SHORT[slot]}: ${st.completedCount}/${st.totalCount}`}
+                        >
+                          {st.done ? <CheckIcon size={10} /> : null}
+                          <span>
+                            {st.done
+                              ? SLOT_SHORT[slot]
+                              : st.completedCount > 0
+                                ? `${st.completedCount}/${st.totalCount}`
+                                : SLOT_SHORT[slot]}
+                          </span>
+                        </span>
+                      );
+                    })}
                   </span>
                 </button>
               </li>
@@ -104,16 +123,11 @@ export function SideRail({
         </ul>
       </section>
 
-      {/* Streak Standings Ledger */}
       <section className="panel standings-panel">
         <div className="panel-head">
           <div>
             <h2>Streak Standings</h2>
-            <p className="panel-sub">
-              {state.settings.streakRule === 'full'
-                ? 'Requires AM + PM per workday'
-                : 'Requires AM or PM per workday'}
-            </p>
+            <p className="panel-sub">{ruleSubtitle}</p>
           </div>
           <button type="button" className="link-btn" onClick={onOpenLeaderboard}>
             Full board
@@ -130,7 +144,9 @@ export function SideRail({
                   className={`standing-row ${isActive ? 'is-active' : ''}`}
                   onClick={() => onSelectMember(item.member.id)}
                 >
-                  <span className={`rank-num ${idx === 0 && item.currentStreak > 0 ? 'is-leader' : ''}`}>
+                  <span
+                    className={`rank-num ${idx === 0 && item.currentStreak > 0 ? 'is-leader' : ''}`}
+                  >
                     {idx + 1}
                   </span>
 
@@ -144,15 +160,18 @@ export function SideRail({
                       {item.recentFive.map((day) => (
                         <span
                           key={day.dateKey}
-                          className="recent-day"
-                          title={`${formatShortDate(day.dateKey)} — AM ${day.amDone ? 'done' : `${day.amPartial}/3`}, PM ${day.pmDone ? 'done' : `${day.pmPartial}/3`}`}
+                          className="recent-day is-three"
+                          title={`${formatShortDate(day.dateKey)} — AM ${day.slots.am.done ? 'done' : `${day.slots.am.completedCount}/${day.slots.am.totalCount}`}, PM ${day.slots.pm.done ? 'done' : `${day.slots.pm.completedCount}/${day.slots.pm.totalCount}`}, Night ${day.slots.night.done ? 'done' : `${day.slots.night.completedCount}/${day.slots.night.totalCount}`}`}
                         >
-                          <span
-                            className={`recent-half is-am ${day.amDone ? 'is-done' : day.amPartial > 0 ? 'is-partial' : ''}`}
-                          />
-                          <span
-                            className={`recent-half is-pm ${day.pmDone ? 'is-done' : day.pmPartial > 0 ? 'is-partial' : ''}`}
-                          />
+                          {SESSION_PERIODS.map((slot) => {
+                            const st = day.slots[slot];
+                            return (
+                              <span
+                                key={slot}
+                                className={`recent-half is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''}`}
+                              />
+                            );
+                          })}
                         </span>
                       ))}
                     </span>
@@ -172,18 +191,14 @@ export function SideRail({
         <div className="team-ledger-footer">
           <div className="ledger-title">Office All-Time Tally</div>
           <div className="ledger-grid">
-            <div className="ledger-cell">
-              <span className="ledger-val">{teamTotals.pullUps.toLocaleString()}</span>
-              <span className="ledger-lbl">Pull-ups</span>
-            </div>
-            <div className="ledger-cell">
-              <span className="ledger-val">{formatDuration(teamTotals.hangSeconds)}</span>
-              <span className="ledger-lbl">Hang time</span>
-            </div>
-            <div className="ledger-cell">
-              <span className="ledger-val">{teamTotals.pushUps.toLocaleString()}</span>
-              <span className="ledger-lbl">Push-ups</span>
-            </div>
+            {activeExercises.slice(0, 6).map((ex) => (
+              <div key={ex.id} className="ledger-cell">
+                <span className="ledger-val">
+                  {formatExerciseTotal(teamTotals.exerciseTotals[ex.id] ?? 0, ex.unit)}
+                </span>
+                <span className="ledger-lbl">{ex.name}</span>
+              </div>
+            ))}
           </div>
         </div>
       </section>

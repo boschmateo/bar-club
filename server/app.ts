@@ -15,8 +15,16 @@ import {
   validateUsername,
   verifyPassword,
 } from './auth.ts';
-import type { BarClubDb, DayLog, PublicUser, StreakRule, StreakSchedule } from './db.ts';
-import { getLocalTodayKey } from './db.ts';
+import type {
+  BarClubDb,
+  ExerciseIconKind,
+  ExerciseUnit,
+  PublicUser,
+  SessionPeriod,
+  StreakRule,
+  StreakSchedule,
+} from './db.ts';
+import { SESSION_PERIODS, getLocalTodayKey } from './db.ts';
 
 const ALLOWED_COLORS = new Set([
   '#1D5CE0',
@@ -34,6 +42,7 @@ const MIME_TYPES: Record<string, string> = {
   '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
@@ -101,21 +110,54 @@ function isSecureRequest(req: http.IncomingMessage, forcedSecure: boolean): bool
   return false;
 }
 
+function parseBaselinesRecord(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const n = Number(v);
+    if (Number.isFinite(n) && n >= 1) {
+      out[k] = n;
+    }
+  }
+  return out;
+}
+
+function parseSlotChecks(raw: unknown): Record<string, boolean> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const obj = raw as Record<string, unknown>;
+  // Accept either { exercises: { id: { completed: true } } } or { id: true }
+  const source =
+    obj.exercises && typeof obj.exercises === 'object' && !Array.isArray(obj.exercises)
+      ? (obj.exercises as Record<string, unknown>)
+      : obj;
+
+  const checks: Record<string, boolean> = {};
+  for (const [exId, value] of Object.entries(source)) {
+    if (typeof value === 'boolean') {
+      checks[exId] = value;
+    } else if (value && typeof value === 'object' && 'completed' in value) {
+      checks[exId] = Boolean((value as { completed?: unknown }).completed);
+    }
+  }
+  return checks;
+}
+
 function buildBoardPayload(db: BarClubDb, currentUser: PublicUser | null) {
   const settings = db.getSettings(Boolean(currentUser?.isAdmin));
+  const exercises = db.listExercises(true);
   const members = db.listPublicUsers();
   const logs = db.getAllLogs();
   return {
-    version: 2,
+    version: 3,
     clubName: settings.clubName,
     updatedAt: settings.updatedAt,
     settings: {
       schedule: settings.schedule,
       streakRule: settings.streakRule,
-      targets: settings.targets,
       hasInviteCode: settings.hasInviteCode,
       ...(currentUser?.isAdmin ? { inviteCode: settings.inviteCode ?? '' } : {}),
     },
+    exercises,
     members,
     logs,
     currentUser,
@@ -128,7 +170,6 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
   const forcedSecure = options.cookieSecure ?? process.env.COOKIE_SECURE === 'true';
 
   return http.createServer(async (req, res) => {
-    // Baseline security headers
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -137,7 +178,6 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
     const url = new URL(req.url ?? '/', 'http://localhost');
     const pathname = url.pathname;
 
-    // Resolve session cookie if present
     const cookies = parseCookies(req.headers.cookie);
     const rawToken = cookies[SESSION_COOKIE_NAME];
     const tokenHash = rawToken ? hashSessionToken(rawToken) : null;
@@ -150,6 +190,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           ok: true,
           storage: 'sqlite',
           users: db.countUsers(),
+          exercises: db.listExercises(false).length,
         });
         return;
       }
@@ -174,6 +215,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         const requestedColor = String(body.color ?? '#1D5CE0');
         const color = ALLOWED_COLORS.has(requestedColor) ? requestedColor : '#1D5CE0';
         const suppliedInviteCode = String(body.inviteCode ?? '').trim();
+        const baselines = parseBaselinesRecord(body.baselines);
 
         const userErr = validateUsername(username);
         if (userErr) {
@@ -208,6 +250,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           role,
           color,
           passwordHash: hashPassword(password),
+          baselines,
         });
 
         const session = generateSessionToken();
@@ -248,6 +291,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           color: user.color,
           isAdmin: user.isAdmin,
           joinedAt: user.joinedAt,
+          targets: user.targets,
         };
 
         sendJson(res, 200, buildBoardPayload(db, publicUser), {
@@ -277,6 +321,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         const role = typeof body.role === 'string' ? body.role.trim() : undefined;
         const color =
           typeof body.color === 'string' && ALLOWED_COLORS.has(body.color) ? body.color : undefined;
+        const baselines = parseBaselinesRecord(body.baselines);
 
         let nextPasswordHash: string | undefined;
         if (typeof body.newPassword === 'string' && body.newPassword.length > 0) {
@@ -299,6 +344,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           role,
           color,
           passwordHash: nextPasswordHash,
+          baselines,
         });
         sendJson(res, 200, buildBoardPayload(db, updated));
         return;
@@ -315,7 +361,6 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           sendJson(res, 400, { error: 'Invalid date key.' });
           return;
         }
-        // Allow up to +1 day grace for client/server timezone differences.
         const maxDate = new Date();
         maxDate.setDate(maxDate.getDate() + 1);
         if (dateKey > getLocalTodayKey(maxDate)) {
@@ -324,25 +369,74 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         }
 
         const body = await readJsonBody(req);
-        const amRaw = (body.am ?? {}) as Record<string, unknown>;
-        const pmRaw = (body.pm ?? {}) as Record<string, unknown>;
-        const dayLog: DayLog = {
-          am: {
-            pullUps: Boolean(amRaw.pullUps),
-            hang: Boolean(amRaw.hang),
-            pushUps: Boolean(amRaw.pushUps),
-            ...(typeof amRaw.completedAt === 'string' ? { completedAt: amRaw.completedAt } : {}),
-          },
-          pm: {
-            pullUps: Boolean(pmRaw.pullUps),
-            hang: Boolean(pmRaw.hang),
-            pushUps: Boolean(pmRaw.pushUps),
-            ...(typeof pmRaw.completedAt === 'string' ? { completedAt: pmRaw.completedAt } : {}),
-          },
-        };
+        const slotsPayload = {} as Record<SessionPeriod, Record<string, boolean>>;
+        for (const slot of SESSION_PERIODS) {
+          slotsPayload[slot] = parseSlotChecks(body[slot]);
+        }
 
-        const saved = db.upsertDayLog(currentUser.id, dateKey, dayLog);
+        const saved = db.replaceUserDayLog(currentUser, dateKey, slotsPayload);
         sendJson(res, 200, { ok: true, dateKey, dayLog: saved });
+        return;
+      }
+
+      if (pathname === '/api/exercises' && method === 'POST') {
+        if (!currentUser?.isAdmin) {
+          sendJson(res, 403, { error: 'Only the club admin can add exercises.' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const name = String(body.name ?? '').trim();
+        if (!name || name.length > 32) {
+          sendJson(res, 400, { error: 'Exercise name must be 1 to 32 characters.' });
+          return;
+        }
+        const unit: ExerciseUnit = body.unit === 'seconds' ? 'seconds' : 'reps';
+        const defaultBaseline = Number(body.defaultBaseline ?? (unit === 'seconds' ? 30 : 10));
+        const weeklyIncrement = Number(body.weeklyIncrement ?? (unit === 'seconds' ? 5 : 1));
+        const icon =
+          body.icon === 'pullup' || body.icon === 'hang' || body.icon === 'pushup'
+            ? (body.icon as ExerciseIconKind)
+            : undefined;
+
+        db.createExercise({ name, unit, defaultBaseline, weeklyIncrement, icon });
+        const freshUser = db.getSessionUser(tokenHash!);
+        sendJson(res, 201, buildBoardPayload(db, freshUser));
+        return;
+      }
+
+      const exerciseMatch = pathname.match(/^\/api\/exercises\/([^/]+)$/);
+      if (exerciseMatch && method === 'PATCH') {
+        if (!currentUser?.isAdmin) {
+          sendJson(res, 403, { error: 'Only the club admin can update exercises.' });
+          return;
+        }
+        const exId = decodeURIComponent(exerciseMatch[1]);
+        const body = await readJsonBody(req);
+        try {
+          const updated = db.updateExercise(exId, {
+            name: typeof body.name === 'string' ? body.name : undefined,
+            unit:
+              body.unit === 'reps' || body.unit === 'seconds'
+                ? (body.unit as ExerciseUnit)
+                : undefined,
+            defaultBaseline:
+              typeof body.defaultBaseline === 'number' ? body.defaultBaseline : undefined,
+            weeklyIncrement:
+              typeof body.weeklyIncrement === 'number' ? body.weeklyIncrement : undefined,
+            active: typeof body.active === 'boolean' ? body.active : undefined,
+          });
+          if (!updated) {
+            sendJson(res, 404, { error: 'Exercise not found.' });
+            return;
+          }
+          sendJson(res, 200, buildBoardPayload(db, currentUser));
+        } catch (err) {
+          if (err instanceof Error && err.message === 'LAST_ACTIVE_EXERCISE') {
+            sendJson(res, 400, { error: 'Keep at least one active exercise in the routine.' });
+            return;
+          }
+          throw err;
+        }
         return;
       }
 
@@ -356,7 +450,6 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           return;
         }
         const body = await readJsonBody(req);
-        const targetsRaw = (body.targets ?? {}) as Record<string, unknown>;
         db.updateSettings({
           clubName: typeof body.clubName === 'string' ? body.clubName : undefined,
           schedule:
@@ -364,16 +457,10 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
               ? (body.schedule as StreakSchedule)
               : undefined,
           streakRule:
-            body.streakRule === 'full' || body.streakRule === 'any'
+            body.streakRule === 'full' || body.streakRule === 'two' || body.streakRule === 'any'
               ? (body.streakRule as StreakRule)
               : undefined,
           inviteCode: typeof body.inviteCode === 'string' ? body.inviteCode : undefined,
-          targets: {
-            pullUps: typeof targetsRaw.pullUps === 'number' ? targetsRaw.pullUps : undefined,
-            hangSeconds:
-              typeof targetsRaw.hangSeconds === 'number' ? targetsRaw.hangSeconds : undefined,
-            pushUps: typeof targetsRaw.pushUps === 'number' ? targetsRaw.pushUps : undefined,
-          },
         });
         sendJson(res, 200, buildBoardPayload(db, currentUser));
         return;
@@ -430,6 +517,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         sendJson(res, 200, {
           exportedAt: new Date().toISOString(),
           settings: db.getSettings(false),
+          exercises: db.listExercises(true),
           members: db.listPublicUsers(),
           logs: db.getAllLogs(),
         });
@@ -441,7 +529,6 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         return;
       }
 
-      // Static frontend serving (production mode)
       if (staticDir && (method === 'GET' || method === 'HEAD')) {
         await serveStatic(staticDir, pathname, res, method === 'HEAD');
         return;
@@ -472,7 +559,6 @@ async function serveStatic(
   const cleanRel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   let candidate = path.resolve(staticDir, cleanRel);
 
-  // Guard against path traversal
   if (!candidate.startsWith(staticDir)) {
     res.writeHead(403);
     res.end('Forbidden');
@@ -485,7 +571,6 @@ async function serveStatic(
       candidate = path.join(candidate, 'index.html');
     }
   } catch {
-    // SPA fallback to index.html for client-side routes
     candidate = path.join(staticDir, 'index.html');
   }
 

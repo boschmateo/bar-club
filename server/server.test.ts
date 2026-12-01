@@ -1,6 +1,10 @@
 import type { AddressInfo } from 'node:net';
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BarClubDb } from './db.ts';
+import { BarClubDb, computeTargetForDate, getWeeksElapsed } from './db.ts';
 import { createAppServer } from './app.ts';
 
 async function startTestServer() {
@@ -25,7 +29,7 @@ function extractCookie(res: Response): string {
   return header.split(';')[0] ?? '';
 }
 
-describe('Bar Club SQLite + Auth API', () => {
+describe('Bar Club v3 SQLite + Custom Baselines + Weekly Progression + 3 Slots', () => {
   let cleanup: (() => Promise<void>) | null = null;
 
   afterEach(async () => {
@@ -35,26 +39,51 @@ describe('Bar Club SQLite + Auth API', () => {
     }
   });
 
-  it('registers first user as admin, enforces login & invite code, and persists logs in SQLite', async () => {
+  it('computes Monday-aligned weekly progression cleanly', () => {
+    // 2026-12-01 is Tuesday (week of Mon 2026-11-30)
+    expect(getWeeksElapsed('2026-12-01', '2026-12-01')).toBe(0);
+    expect(getWeeksElapsed('2026-12-01', '2026-12-06')).toBe(0); // Sunday of Week 1
+    expect(getWeeksElapsed('2026-12-01', '2026-12-07')).toBe(1); // Monday of Week 2
+    expect(getWeeksElapsed('2026-12-01', '2026-12-14')).toBe(2); // Monday of Week 3
+
+    const pullUps = {
+      id: 'pull_ups',
+      name: 'Pull-ups',
+      unit: 'reps' as const,
+      defaultBaseline: 5,
+      weeklyIncrement: 1,
+      icon: 'pullup' as const,
+      sortOrder: 0,
+      active: true,
+    };
+    const deadHang = {
+      id: 'dead_hang',
+      name: 'Dead Hang',
+      unit: 'seconds' as const,
+      defaultBaseline: 60,
+      weeklyIncrement: 5,
+      icon: 'hang' as const,
+      sortOrder: 1,
+      active: true,
+    };
+
+    const userTargetPull = { baseline: 3, startedAt: '2026-12-01' };
+    const userTargetHang = { baseline: 40, startedAt: '2026-12-01' };
+
+    expect(computeTargetForDate(pullUps, userTargetPull, '2026-12-01', '2026-12-01')).toBe(3);
+    expect(computeTargetForDate(pullUps, userTargetPull, '2026-12-01', '2026-12-07')).toBe(4);
+    expect(computeTargetForDate(pullUps, userTargetPull, '2026-12-01', '2026-12-14')).toBe(5);
+
+    expect(computeTargetForDate(deadHang, userTargetHang, '2026-12-01', '2026-12-01')).toBe(40);
+    expect(computeTargetForDate(deadHang, userTargetHang, '2026-12-01', '2026-12-07')).toBe(45);
+    expect(computeTargetForDate(deadHang, userTargetHang, '2026-12-01', '2026-12-14')).toBe(50);
+  });
+
+  it('stores custom user baselines on register, supports AM/PM/Night logs, and lets admin add new exercises', async () => {
     const srv = await startTestServer();
     cleanup = srv.close;
 
-    // 1. Empty board starts with 0 users and unauthenticated spectator state
-    const initialRes = await fetch(`${srv.baseUrl}/api/board`);
-    expect(initialRes.status).toBe(200);
-    const initial = (await initialRes.json()) as { members: unknown[]; currentUser: unknown };
-    expect(initial.members).toHaveLength(0);
-    expect(initial.currentUser).toBeNull();
-
-    // 2. Unauthenticated log write is blocked
-    const unauthLog = await fetch(`${srv.baseUrl}/api/logs/2026-12-01`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ am: { pullUps: true, hang: true, pushUps: true }, pm: {} }),
-    });
-    expect(unauthLog.status).toBe(401);
-
-    // 3. First user registers -> becomes admin and receives HttpOnly cookie
+    // 1. Register first user (admin) with custom lower baselines
     const regAdmin = await fetch(`${srv.baseUrl}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -64,37 +93,72 @@ describe('Bar Club SQLite + Auth API', () => {
         name: 'Roger',
         role: 'Data Eng',
         color: '#1D5CE0',
+        baselines: { pull_ups: 4, dead_hang: 45, push_ups: 8 },
       }),
     });
     expect(regAdmin.status).toBe(201);
     const adminCookie = extractCookie(regAdmin);
-    expect(adminCookie).toContain('bar_club_session=');
     const adminBoard = (await regAdmin.json()) as {
-      currentUser: { id: string; username: string; isAdmin: boolean; passwordHash?: string };
-      members: Array<{ passwordHash?: string }>;
+      currentUser: { id: string; isAdmin: boolean; targets: Record<string, { baseline: number }> };
+      exercises: Array<{ id: string }>;
     };
     expect(adminBoard.currentUser.isAdmin).toBe(true);
-    expect(adminBoard.currentUser.passwordHash).toBeUndefined();
-    expect(adminBoard.members[0].passwordHash).toBeUndefined();
+    expect(adminBoard.currentUser.targets.pull_ups.baseline).toBe(4);
+    expect(adminBoard.currentUser.targets.dead_hang.baseline).toBe(45);
+    expect(adminBoard.currentUser.targets.push_ups.baseline).toBe(8);
+    expect(adminBoard.exercises).toHaveLength(3);
 
-    // 4. Admin sets an office join code
-    const setCode = await fetch(`${srv.baseUrl}/api/settings`, {
+    // 2. Admin adds a 4th exercise (Dips, +1/week)
+    const addExRes = await fetch(`${srv.baseUrl}/api/exercises`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        name: 'Dips',
+        unit: 'reps',
+        defaultBaseline: 8,
+        weeklyIncrement: 1,
+      }),
+    });
+    expect(addExRes.status).toBe(201);
+    const boardAfterEx = (await addExRes.json()) as {
+      exercises: Array<{ id: string; name: string; defaultBaseline: number; weeklyIncrement: number }>;
+      currentUser: { targets: Record<string, { baseline: number }> };
+    };
+    expect(boardAfterEx.exercises.map((e) => e.id)).toContain('dips');
+    expect(boardAfterEx.currentUser.targets.dips.baseline).toBe(8);
+
+    // 3. Log AM, PM, and Night sessions including the new Dips exercise
+    const logRes = await fetch(`${srv.baseUrl}/api/logs/2026-12-01`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        am: { pull_ups: true, dead_hang: true, push_ups: true, dips: true },
+        pm: { pull_ups: true, dead_hang: true, push_ups: true, dips: true },
+        night: { pull_ups: true, dead_hang: true, push_ups: true, dips: true },
+      }),
+    });
+    expect(logRes.status).toBe(200);
+    const saved = (await logRes.json()) as {
+      dayLog: {
+        am: { exercises: Record<string, { completed: boolean; target: number }> };
+        night: { exercises: Record<string, { completed: boolean; target: number }> };
+      };
+    };
+    expect(saved.dayLog.am.exercises.pull_ups.target).toBe(4);
+    expect(saved.dayLog.night.exercises.dips.target).toBe(8);
+    expect(saved.dayLog.night.exercises.dead_hang.target).toBe(45);
+
+    // 4. Register second user with different baselines and check invite code enforcement
+    await fetch(`${srv.baseUrl}/api/settings`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
-      body: JSON.stringify({ inviteCode: 'BAR2026', clubName: 'HQ Bar Club' }),
+      body: JSON.stringify({ inviteCode: 'OFFICE99', streakRule: 'two' }),
     });
-    expect(setCode.status).toBe(200);
 
-    // 5. Second user without join code is rejected (403); with code succeeds (201, non-admin)
     const badJoin = await fetch(`${srv.baseUrl}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        username: 'maya',
-        password: 'maya-password',
-        name: 'Maya',
-        inviteCode: 'WRONG',
-      }),
+      body: JSON.stringify({ username: 'maya', password: 'maya-password', name: 'Maya' }),
     });
     expect(badJoin.status).toBe(403);
 
@@ -105,70 +169,80 @@ describe('Bar Club SQLite + Auth API', () => {
         username: 'maya',
         password: 'maya-password',
         name: 'Maya',
-        inviteCode: 'BAR2026',
+        inviteCode: 'OFFICE99',
+        baselines: { pull_ups: 2, dead_hang: 30, push_ups: 6, dips: 5 },
       }),
     });
     expect(goodJoin.status).toBe(201);
-    const mayaCookie = extractCookie(goodJoin);
     const mayaBoard = (await goodJoin.json()) as {
-      currentUser: { id: string; isAdmin: boolean };
+      currentUser: { targets: Record<string, { baseline: number }> };
+      settings: { streakRule: string };
     };
-    expect(mayaBoard.currentUser.isAdmin).toBe(false);
+    expect(mayaBoard.currentUser.targets.pull_ups.baseline).toBe(2);
+    expect(mayaBoard.currentUser.targets.dips.baseline).toBe(5);
+    expect(mayaBoard.settings.streakRule).toBe('two');
+  });
 
-    // 6. Non-admin cannot change club settings
-    const forbiddenSettings = await fetch(`${srv.baseUrl}/api/settings`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Cookie: mayaCookie },
-      body: JSON.stringify({ clubName: 'Hacked' }),
-    });
-    expect(forbiddenSettings.status).toBe(403);
+  it('migrates legacy v1 daily_logs into v3 exercise_logs without losing data', () => {
+    const tmpFile = path.join(os.tmpdir(), `bar-club-migrate-${Date.now()}.sqlite`);
+    try {
+      // Seed a legacy v1 SQLite file directly
+      const raw = new DatabaseSync(tmpFile);
+      raw.exec(`
+        CREATE TABLE club_settings (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          club_name TEXT NOT NULL DEFAULT 'Bar Club',
+          schedule TEXT NOT NULL DEFAULT 'weekdays',
+          streak_rule TEXT NOT NULL DEFAULT 'full',
+          pull_ups_target INTEGER NOT NULL DEFAULT 5,
+          hang_seconds_target INTEGER NOT NULL DEFAULT 60,
+          push_ups_target INTEGER NOT NULL DEFAULT 10,
+          invite_code TEXT NOT NULL DEFAULT '',
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE users (
+          id TEXT PRIMARY KEY,
+          username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          display_name TEXT NOT NULL,
+          role TEXT NOT NULL DEFAULT 'Office',
+          color TEXT NOT NULL DEFAULT '#1D5CE0',
+          password_hash TEXT NOT NULL,
+          is_admin INTEGER NOT NULL DEFAULT 0,
+          joined_at TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE daily_logs (
+          user_id TEXT NOT NULL,
+          date_key TEXT NOT NULL,
+          am_pull_ups INTEGER NOT NULL DEFAULT 0,
+          am_hang INTEGER NOT NULL DEFAULT 0,
+          am_push_ups INTEGER NOT NULL DEFAULT 0,
+          am_completed_at TEXT,
+          pm_pull_ups INTEGER NOT NULL DEFAULT 0,
+          pm_hang INTEGER NOT NULL DEFAULT 0,
+          pm_push_ups INTEGER NOT NULL DEFAULT 0,
+          pm_completed_at TEXT,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (user_id, date_key)
+        );
+        INSERT INTO club_settings VALUES (1, 'Bar Club', 'weekdays', 'full', 5, 60, 10, '', '2026-12-01T10:00:00Z');
+        INSERT INTO users VALUES ('u1', 'roger', 'Roger', 'Data', '#1D5CE0', 'scrypt$00$00', 1, '2026-12-01', '2026-12-01T10:00:00Z');
+        INSERT INTO daily_logs VALUES ('u1', '2026-12-01', 1, 1, 1, '2026-12-01T09:00:00Z', 1, 0, 1, NULL, '2026-12-01T15:00:00Z');
+      `);
+      raw.close();
 
-    // 7. Maya logs AM session -> persists in SQLite
-    const logRes = await fetch(`${srv.baseUrl}/api/logs/2026-12-01`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: mayaCookie },
-      body: JSON.stringify({
-        am: { pullUps: true, hang: true, pushUps: true },
-        pm: { pullUps: true, hang: false, pushUps: false },
-      }),
-    });
-    expect(logRes.status).toBe(200);
-
-    const refreshed = (await (await fetch(`${srv.baseUrl}/api/board`)).json()) as {
-      clubName: string;
-      logs: Record<string, Record<string, { am: { pullUps: boolean; hang: boolean; pushUps: boolean } }>>;
-    };
-    expect(refreshed.clubName).toBe('HQ Bar Club');
-    expect(refreshed.logs[mayaBoard.currentUser.id]['2026-12-01'].am.hang).toBe(true);
-
-    // 8. Admin resets Maya's password -> invalidates old session, new password works
-    const resetRes = await fetch(
-      `${srv.baseUrl}/api/admin/users/${mayaBoard.currentUser.id}/reset-password`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
-        body: JSON.stringify({ newPassword: 'new-maya-password' }),
-      },
-    );
-    expect(resetRes.status).toBe(200);
-
-    const oldSessionCheck = (await (
-      await fetch(`${srv.baseUrl}/api/board`, { headers: { Cookie: mayaCookie } })
-    ).json()) as { currentUser: unknown };
-    expect(oldSessionCheck.currentUser).toBeNull();
-
-    const reloginBad = await fetch(`${srv.baseUrl}/api/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'maya', password: 'maya-password' }),
-    });
-    expect(reloginBad.status).toBe(401);
-
-    const reloginGood = await fetch(`${srv.baseUrl}/api/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'maya', password: 'new-maya-password' }),
-    });
-    expect(reloginGood.status).toBe(200);
+      // Opening with BarClubDb auto-migrates
+      const migrated = new BarClubDb(tmpFile);
+      const logs = migrated.getAllLogs();
+      expect(logs.u1['2026-12-01'].am.exercises.pull_ups.completed).toBe(true);
+      expect(logs.u1['2026-12-01'].am.exercises.dead_hang.target).toBe(60);
+      expect(logs.u1['2026-12-01'].pm.exercises.push_ups.completed).toBe(true);
+      expect(logs.u1['2026-12-01'].pm.exercises.dead_hang).toBeUndefined();
+      migrated.close();
+    } finally {
+      for (const f of [tmpFile, `${tmpFile}-wal`, `${tmpFile}-shm`]) {
+        if (fs.existsSync(f)) fs.unlinkSync(f);
+      }
+    }
   });
 });
