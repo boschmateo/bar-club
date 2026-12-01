@@ -2323,7 +2323,19 @@ h3 {
   justify-content: center;
   overflow-y: auto;
   padding: max(28px, env(safe-area-inset-top)) 24px max(32px, env(safe-area-inset-bottom));
-  background: var(--bg-page);
+  background:
+    radial-gradient(
+      ellipse 85% 48% at 50% 0%,
+      rgba(20, 125, 85, 0.075) 0%,
+      rgba(29, 92, 224, 0.04) 44%,
+      transparent 78%
+    ),
+    radial-gradient(
+      ellipse 70% 40% at 85% 100%,
+      rgba(230, 168, 23, 0.065) 0%,
+      transparent 70%
+    ),
+    var(--bg-page);
   color: var(--ink-primary);
   animation: levelupSheetIn 520ms var(--ease-out) both;
 }
@@ -2337,7 +2349,7 @@ h3 {
   top: 0;
   left: 0;
   right: 0;
-  z-index: 2;
+  z-index: 3;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   height: 4px;
@@ -2361,7 +2373,14 @@ h3 {
   position: fixed;
   inset: 0;
   pointer-events: none;
+}
+
+.levelup-canvas.is-back {
   z-index: 0;
+}
+
+.levelup-canvas.is-front {
+  z-index: 2;
 }
 
 .levelup-stage {

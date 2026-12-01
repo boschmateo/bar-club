@@ -20,14 +20,21 @@ interface WeeklyLevelUpCelebrationProps {
   onEditInSettings: () => void;
 }
 
-interface RibbonParticle {
+type ConfettiShape = 'foil' | 'streamer' | 'diamond' | 'dot';
+
+interface ConfettiPiece {
+  layer: 'back' | 'front';
+  shape: ConfettiShape;
   x: number;
   y: number;
   vx: number;
   vy: number;
   w: number;
   h: number;
-  color: string;
+  frontColor: string;
+  backColor: string;
+  metallic: boolean;
+  depth: number;
   rot: number;
   vRot: number;
   swayPhase: number;
@@ -35,18 +42,119 @@ interface RibbonParticle {
   swayAmp: number;
   flipPhase: number;
   flipSpeed: number;
+  curlFreq: number;
+  terminalVy: number;
+  gravity: number;
   life: number;
   maxLife: number;
 }
 
-// Committed SPBarOffice athletic palette tuned for warm alabaster (#f6f5f0)
-const RIBBON_PALETTE = [
-  '#1D5CE0', // Signal Cobalt (AM)
-  '#C43E16', // Track Vermilion (PM)
-  '#5B3FD9', // Relay Violet (Night)
-  '#147D55', // Court Emerald (Sweep)
-  '#B45309', // Chalk Ochre
+interface ColorPair {
+  front: string;
+  back: string;
+  metallic?: boolean;
+}
+
+// Curated SPBarOffice palette + warm champagne gold foil tuned for alabaster (#f6f5f0)
+const CONFETTI_PALETTE: readonly ColorPair[] = [
+  { front: '#1D5CE0', back: '#7DA8FA' }, // Signal Cobalt (AM)
+  { front: '#2E6DF0', back: '#B7D0FF' }, // Sky Cobalt
+  { front: '#D94B1F', back: '#F79D7E' }, // Track Vermilion (PM)
+  { front: '#E85D30', back: '#FBC5B2' }, // Warm Coral
+  { front: '#5B3FD9', back: '#A695F5' }, // Relay Violet (Night)
+  { front: '#147D55', back: '#6ED1A8' }, // Court Emerald (Sweep)
+  { front: '#1DA36E', back: '#A7E8CC' }, // Mint Leaf
+  { front: '#D9910B', back: '#FBE08A', metallic: true }, // Champagne Gold Foil
+  { front: '#E6A817', back: '#FFF2B8', metallic: true }, // Sunlit Gold Foil
+  { front: '#C81E4B', back: '#F48FA9' }, // Sprint Crimson
 ];
+
+function drawConfettiPiece(ctx: CanvasRenderingContext2D, p: ConfettiPiece, alpha: number) {
+  const cosFlip = Math.cos(p.flipPhase);
+  const absCos = Math.abs(cosFlip);
+  const showingFront = cosFlip >= 0;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(p.x, p.y);
+  ctx.rotate(p.rot);
+
+  const baseColor = showingFront ? p.frontColor : p.backColor;
+
+  if (p.shape === 'streamer') {
+    // Graceful undulating paper ribbon streamer
+    const wave = Math.sin(p.swayPhase * 1.4) * p.h * 1.35;
+    const halfLen = p.w * 0.5;
+    ctx.strokeStyle = baseColor;
+    ctx.lineWidth = Math.max(2, p.h * (0.45 + 0.55 * absCos));
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-halfLen, 0);
+    ctx.bezierCurveTo(-halfLen * 0.35, -wave, halfLen * 0.35, wave, halfLen, 0);
+    ctx.stroke();
+
+    // Subtle specular glint on metallic streamers
+    if (p.metallic && absCos > 0.35 && absCos < 0.72) {
+      ctx.globalAlpha = alpha * 0.65;
+      ctx.strokeStyle = '#FFFDF5';
+      ctx.lineWidth = Math.max(1, p.h * 0.3);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  // 3D paper tumble foreshortening
+  ctx.scale(1, Math.max(0.18, absCos));
+  ctx.fillStyle = baseColor;
+
+  if (p.shape === 'foil') {
+    const r = Math.min(2.2, p.h * 0.35);
+    const hw = p.w * 0.5;
+    const hh = p.h * 0.5;
+    if (typeof ctx.roundRect === 'function') {
+      ctx.beginPath();
+      ctx.roundRect(-hw, -hh, p.w, p.h, r);
+      ctx.fill();
+    } else {
+      ctx.fillRect(-hw, -hh, p.w, p.h);
+    }
+
+    // Specular foil highlight when catching the light mid-tumble
+    if (absCos > 0.25 && absCos < 0.62) {
+      ctx.fillStyle = p.metallic ? 'rgba(255, 253, 240, 0.75)' : 'rgba(255, 255, 255, 0.34)';
+      ctx.fillRect(-hw + 1, -hh + 0.5, p.w * 0.45, Math.max(1.2, p.h * 0.42));
+    }
+  } else if (p.shape === 'diamond') {
+    const hw = p.w * 0.55;
+    const hh = p.h * 0.72;
+    ctx.beginPath();
+    ctx.moveTo(0, -hh);
+    ctx.lineTo(hw, 0);
+    ctx.lineTo(0, hh);
+    ctx.lineTo(-hw, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    if (p.metallic && absCos > 0.3 && absCos < 0.7) {
+      ctx.fillStyle = 'rgba(255, 255, 245, 0.7)';
+      ctx.beginPath();
+      ctx.moveTo(0, -hh * 0.65);
+      ctx.lineTo(hw * 0.45, 0);
+      ctx.lineTo(0, hh * 0.25);
+      ctx.lineTo(-hw * 0.45, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else {
+    // Crisp paper dot
+    ctx.beginPath();
+    ctx.arc(0, 0, p.w * 0.38, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
 
 export function WeeklyLevelUpCelebration({
   member,
@@ -56,7 +164,9 @@ export function WeeklyLevelUpCelebration({
   onStayAtLastNumbers,
   onEditInSettings,
 }: WeeklyLevelUpCelebrationProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const backCanvasRef = useRef<HTMLCanvasElement>(null);
+  const frontCanvasRef = useRef<HTMLCanvasElement>(null);
+  const spawnAtPointRef = useRef<((x: number, y: number) => void) | null>(null);
   const primaryBtnRef = useRef<HTMLButtonElement>(null);
   const [rolled, setRolled] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -108,17 +218,19 @@ export function WeeklyLevelUpCelebration({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [steppingBack]);
 
-  // Whole-screen slow-drifting architectural paper ribbons on alabaster
+  // Dual-depth whole-screen confetti choreography (background canopy + foreground foil shimmer)
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const backCanvas = backCanvasRef.current;
+    const frontCanvas = frontCanvasRef.current;
+    if (!backCanvas || !frontCanvas) return;
     const reducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (reducedMotion) return;
 
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const backCtx = backCanvas.getContext('2d');
+    const frontCtx = frontCanvas.getContext('2d');
+    if (!backCtx || !frontCtx) return;
 
     let width = window.innerWidth;
     let height = window.innerHeight;
@@ -128,114 +240,249 @@ export function WeeklyLevelUpCelebration({
       width = window.innerWidth;
       height = window.innerHeight;
       dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      for (const [canvas, ctx] of [
+        [backCanvas, backCtx],
+        [frontCanvas, frontCtx],
+      ] as const) {
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        canvas.style.width = `${width}px`;
+        canvas.style.height = `${height}px`;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
     };
     resize();
     window.addEventListener('resize', resize);
 
-    const particles: RibbonParticle[] = [];
+    const particles: ConfettiPiece[] = [];
     const isNarrow = width < 640;
 
-    const spawnRibbonWave = (count: number, startYRatio: number, gentleUpward: boolean) => {
-      for (let i = 0; i < count; i++) {
-        // Spread across the entire viewport width, slightly favoring margins so typography stays effortless to read
-        const x = Math.random() * width;
-        const y = gentleUpward
-          ? height * startYRatio + (Math.random() - 0.3) * 60
-          : -16 - Math.random() * (height * 0.28);
-        const speedUp = gentleUpward ? -(4.5 + Math.random() * 5.2) : 0.6 + Math.random() * 1.4;
-        const vx = gentleUpward
-          ? ((x < width * 0.5 ? 1 : -1) * (0.4 + Math.random() * 1.8) + (Math.random() - 0.5) * 1.5)
-          : (Math.random() - 0.5) * 0.8;
+    const pickShape = (): ConfettiShape => {
+      const r = Math.random();
+      if (r < 0.46) return 'foil';
+      if (r < 0.72) return 'streamer';
+      if (r < 0.88) return 'diamond';
+      return 'dot';
+    };
 
-        particles.push({
-          x,
-          y,
-          vx,
-          vy: speedUp,
-          w: 7 + Math.random() * 9,
-          h: 3 + Math.random() * 3.2,
-          color: RIBBON_PALETTE[Math.floor(Math.random() * RIBBON_PALETTE.length)]!,
-          rot: Math.random() * Math.PI * 2,
-          vRot: (Math.random() - 0.5) * 0.055,
-          swayPhase: Math.random() * Math.PI * 2,
-          swaySpeed: 0.025 + Math.random() * 0.025,
-          swayAmp: 0.35 + Math.random() * 0.65,
-          flipPhase: Math.random() * Math.PI * 2,
-          flipSpeed: 0.04 + Math.random() * 0.045,
-          life: 0,
-          maxLife: 4400 + Math.random() * 2400,
-        });
+    const makePiece = (
+      x: number,
+      y: number,
+      vx: number,
+      vy: number,
+      preferFront: boolean,
+      maxLifeMs?: number,
+    ): ConfettiPiece => {
+      const palette = CONFETTI_PALETTE[Math.floor(Math.random() * CONFETTI_PALETTE.length)]!;
+      const shape = pickShape();
+      const layer: 'back' | 'front' = preferFront && Math.random() < 0.34 ? 'front' : 'back';
+      const depth = layer === 'front' ? 1.05 + Math.random() * 0.3 : 0.62 + Math.random() * 0.42;
+
+      const baseW =
+        shape === 'streamer'
+          ? 20 + Math.random() * 16
+          : shape === 'foil'
+            ? 9 + Math.random() * 8
+            : shape === 'diamond'
+              ? 8 + Math.random() * 6
+              : 7 + Math.random() * 5;
+      const baseH =
+        shape === 'streamer'
+          ? 3.2 + Math.random() * 2.2
+          : shape === 'foil'
+            ? 4.8 + Math.random() * 4.2
+            : baseW;
+
+      return {
+        layer,
+        shape,
+        x,
+        y,
+        vx,
+        vy,
+        w: baseW * depth,
+        h: baseH * depth,
+        frontColor: palette.front,
+        backColor: palette.back,
+        metallic: Boolean(palette.metallic) || Math.random() < 0.2,
+        depth,
+        rot: Math.random() * Math.PI * 2,
+        vRot: (Math.random() - 0.5) * 0.065,
+        swayPhase: Math.random() * Math.PI * 2,
+        swaySpeed: 0.024 + Math.random() * 0.028,
+        swayAmp: (0.45 + Math.random() * 0.85) * depth,
+        flipPhase: Math.random() * Math.PI * 2,
+        flipSpeed: 0.045 + Math.random() * 0.06,
+        curlFreq: 0.03 + Math.random() * 0.03,
+        terminalVy: (1.05 + Math.random() * 1.15) * depth,
+        gravity: 0.095 + Math.random() * 0.045,
+        life: 0,
+        maxLife: maxLifeMs ?? 5600 + Math.random() * 3200,
+      };
+    };
+
+    // Twin graceful bottom-corner fountains arcing high across the viewport
+    const spawnCornerFountains = (countPerSide: number, power = 1) => {
+      const baseSpeed = Math.min(20, Math.max(12.5, height * 0.02)) * power;
+      for (let i = 0; i < countPerSide; i++) {
+        // Left cannon aiming up-right
+        const aL = -Math.PI * (0.44 - Math.random() * 0.24);
+        const sL = baseSpeed * (0.62 + Math.random() * 0.56);
+        particles.push(
+          makePiece(
+            width * (0.02 + Math.random() * 0.08),
+            height * (0.94 + Math.random() * 0.08),
+            Math.cos(aL) * sL,
+            Math.sin(aL) * sL,
+            true,
+          ),
+        );
+
+        // Right cannon aiming up-left
+        const aR = -Math.PI * (0.56 + Math.random() * 0.24);
+        const sR = baseSpeed * (0.62 + Math.random() * 0.56);
+        particles.push(
+          makePiece(
+            width * (0.9 + Math.random() * 0.08),
+            height * (0.94 + Math.random() * 0.08),
+            Math.cos(aR) * sR,
+            Math.sin(aR) * sR,
+            true,
+          ),
+        );
       }
     };
 
-    // Wave 1: serene overhead drift across the entire screen
-    spawnRibbonWave(isNarrow ? 34 : 56, 0, false);
+    // Lush overhead canopy shower drifting softly across the full screen width
+    const spawnOverheadShower = (count: number) => {
+      for (let i = 0; i < count; i++) {
+        const x = Math.random() * width;
+        const y = -12 - Math.random() * (height * 0.42);
+        const vx = (Math.random() - 0.5) * 1.25;
+        const vy = 0.6 + Math.random() * 1.6;
+        // Keep foreground pieces slightly favoring margins so typography stays effortless to read
+        const inMargin = x < width * 0.22 || x > width * 0.78;
+        particles.push(makePiece(x, y, vx, vy, inMargin || Math.random() < 0.25));
+      }
+    };
 
-    // Wave 2: subtle upward lift right as the odometer drums start rolling
-    const wave2Timer = window.setTimeout(() => {
-      spawnRibbonWave(isNarrow ? 22 : 36, 0.98, true);
-    }, 760);
+    // Gentle radial pop (used for odometer sync + playful background click/tap)
+    const spawnRadialPop = (cx: number, cy: number, count: number) => {
+      for (let i = 0; i < count; i++) {
+        const angle = -Math.PI + Math.random() * Math.PI * 2;
+        const speed = 3.5 + Math.random() * 7.5;
+        particles.push(
+          makePiece(
+            cx + (Math.random() - 0.5) * 16,
+            cy + (Math.random() - 0.5) * 16,
+            Math.cos(angle) * speed,
+            Math.sin(angle) * speed - 2.4,
+            true,
+            4600 + Math.random() * 2200,
+          ),
+        );
+      }
+    };
 
     const startTime = performance.now();
     let prevTime = startTime;
     let rafId = 0;
+    let running = false;
 
-    const frame = (now: number) => {
+    const tick = (now: number) => {
       const dtMs = Math.min(34, Math.max(8, now - prevTime));
       const dt = dtMs / 16.667;
       prevTime = now;
       const elapsed = now - startTime;
 
-      ctx.clearRect(0, 0, width, height);
+      backCtx.clearRect(0, 0, width, height);
+      frontCtx.clearRect(0, 0, width, height);
 
       let aliveCount = 0;
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i]!;
         p.life += dtMs;
-        if (p.life >= p.maxLife || p.y > height + 40) continue;
+        if (p.life >= p.maxLife || p.y > height + 54) continue;
         aliveCount += 1;
 
         p.swayPhase += p.swaySpeed * dt;
         p.flipPhase += p.flipSpeed * dt;
         p.rot += p.vRot * dt;
 
-        // Gentle paper aerodynamics: quick drag into a calm floating fall
-        p.vx *= Math.pow(0.988, dt);
-        p.vy = Math.min(1.65, p.vy * Math.pow(0.982, dt) + 0.075 * dt);
-        p.x += (p.vx + Math.sin(p.swayPhase) * p.swayAmp) * dt;
+        // Realistic paper aerodynamics: energetic launch decays softly into a feather-light flutter
+        p.vx *= Math.pow(0.976, dt);
+        if (p.vy < p.terminalVy) {
+          p.vy = Math.min(p.terminalVy, p.vy * Math.pow(0.978, dt) + p.gravity * dt);
+        } else {
+          p.vy = p.vy * Math.pow(0.97, dt) + p.terminalVy * (1 - Math.pow(0.97, dt));
+        }
+
+        const flutterX = Math.sin(p.swayPhase) * p.swayAmp;
+        p.x += (p.vx + flutterX) * dt;
         p.y += p.vy * dt;
 
         const progress = p.life / p.maxLife;
-        const fadeIn = Math.min(1, p.life / 360);
-        const fadeOut = progress < 0.72 ? 1 : Math.max(0, 1 - (progress - 0.72) / 0.28);
-        const alpha = fadeIn * fadeOut * 0.78;
+        const fadeIn = Math.min(1, p.life / 280);
+        const fadeOut = progress < 0.74 ? 1 : Math.max(0, 1 - (progress - 0.74) / 0.26);
+        const layerOpacity = p.layer === 'front' ? 0.92 : 0.72;
+        const alpha = fadeIn * fadeOut * layerOpacity;
 
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        ctx.translate(p.x, p.y);
-        ctx.rotate(p.rot);
-        ctx.scale(1, Math.max(0.24, Math.abs(Math.cos(p.flipPhase))));
-        ctx.fillStyle = p.color;
-        ctx.fillRect(-p.w * 0.5, -p.h * 0.5, p.w, p.h);
-        ctx.restore();
+        drawConfettiPiece(p.layer === 'front' ? frontCtx : backCtx, p, alpha);
       }
 
-      if (aliveCount > 0 || elapsed < 900) {
-        rafId = window.requestAnimationFrame(frame);
+      // Compact dead particles periodically if user triggers extra bursts
+      if (particles.length > 520) {
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i]!;
+          if (p.life >= p.maxLife || p.y > height + 54) {
+            particles.splice(i, 1);
+          }
+        }
+      }
+
+      if (aliveCount > 0 || elapsed < 2200) {
+        rafId = window.requestAnimationFrame(tick);
       } else {
-        ctx.clearRect(0, 0, width, height);
+        running = false;
+        backCtx.clearRect(0, 0, width, height);
+        frontCtx.clearRect(0, 0, width, height);
       }
     };
 
-    rafId = window.requestAnimationFrame(frame);
+    const ensureRunning = () => {
+      if (running) return;
+      running = true;
+      prevTime = performance.now();
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    spawnAtPointRef.current = (x: number, y: number) => {
+      spawnRadialPop(x, y, isNarrow ? 26 : 42);
+      ensureRunning();
+    };
+
+    // Wave 1 (0ms): lush twin corner fountains + opening canopy shower
+    spawnCornerFountains(isNarrow ? 34 : 56, 1.0);
+    spawnOverheadShower(isNarrow ? 42 : 72);
+    ensureRunning();
+
+    // Wave 2 (780ms): synchronized encore lift right as the odometer drums begin rolling!
+    const wave2Timer = window.setTimeout(() => {
+      spawnCornerFountains(isNarrow ? 24 : 40, 0.92);
+      spawnOverheadShower(isNarrow ? 34 : 58);
+      ensureRunning();
+    }, 780);
+
+    // Wave 3 (1850ms): final golden-hour slow drift canopy as the last row stamps in
+    const wave3Timer = window.setTimeout(() => {
+      spawnOverheadShower(isNarrow ? 28 : 48);
+      ensureRunning();
+    }, 1850);
 
     return () => {
+      spawnAtPointRef.current = null;
       window.clearTimeout(wave2Timer);
+      window.clearTimeout(wave3Timer);
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
     };
@@ -272,6 +519,13 @@ export function WeeklyLevelUpCelebration({
       role="dialog"
       aria-modal="true"
       aria-labelledby="levelup-heading"
+      onClick={(e) => {
+        // Clicking/tapping open alabaster space launches an extra confetti burst
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('button, a')) return;
+        triggerHaptic('tap');
+        spawnAtPointRef.current?.(e.clientX, e.clientY);
+      }}
     >
       <div className="levelup-top-rule" aria-hidden="true">
         <span className="levelup-top-seg is-am" />
@@ -279,7 +533,7 @@ export function WeeklyLevelUpCelebration({
         <span className="levelup-top-seg is-night" />
       </div>
 
-      <canvas ref={canvasRef} className="levelup-canvas" aria-hidden="true" />
+      <canvas ref={backCanvasRef} className="levelup-canvas is-back" aria-hidden="true" />
 
       <div className="levelup-stage">
         <header className="levelup-chrome">
@@ -398,6 +652,8 @@ export function WeeklyLevelUpCelebration({
           </button>
         </footer>
       </div>
+
+      <canvas ref={frontCanvasRef} className="levelup-canvas is-front" aria-hidden="true" />
     </div>
   );
 }
