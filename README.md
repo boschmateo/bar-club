@@ -16,11 +16,36 @@ npm run dev
 ```
 
 - Web UI: `http://localhost:5173` (proxies `/api/*` to the SQLite backend on port `3001`).
-- Optional sample data for local testing (5 demo accounts, password `barclub123`, admin `roger`):
+- Optional sample data for local testing (4 demo accounts, password `barclub123`, admin `roger`):
 
 ```bash
 npm run seed:demo
 ```
+
+### Running in the Background (Detached / Agent-Safe)
+
+Plain background jobs (e.g. `npm run dev &` or an agent shell tool backgrounding the process) are tied to the shell's process group and get killed as soon as the shell/agent turn exits, leaving `localhost:5173` unreachable. To keep both the API (`:3001`) and Vite (`:5173`) alive after the command finishes, spawn `scripts/dev.mjs` detached in its own session with closed stdio:
+
+```bash
+node -e '
+const fs = require("node:fs");
+const { spawn } = require("node:child_process");
+const out = fs.openSync("/tmp/bar-club-dev.log", "w");
+const child = spawn("node", ["scripts/dev.mjs"], {
+  cwd: process.cwd(),
+  detached: true,
+  stdio: ["ignore", out, out],
+  env: { ...process.env, API_PORT: "3001" },
+});
+fs.writeFileSync("/tmp/bar-club-dev.pid", String(child.pid));
+child.unref();
+console.log("Started detached dev server, PID:", child.pid);
+'
+```
+
+- **Logs:** `tail -f /tmp/bar-club-dev.log`
+- **Verify:** `curl -sf http://127.0.0.1:5173/api/health`
+- **Stop:** `kill -- -$(cat /tmp/bar-club-dev.pid) 2>/dev/null || kill $(cat /tmp/bar-club-dev.pid)`
 
 ## Production Build & Tests
 
