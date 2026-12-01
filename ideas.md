@@ -53,7 +53,7 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 | [IDEA-004](#idea-004-team--department-pills-pick-existing-or-create-new) | Team & department pills (pick existing or create new) | `feature` | `todo` | M | — | _TBD_ |
 | [IDEA-005](#idea-005-how-can-we-improve-avatars) | How can we improve avatars? | `exploration` | `todo` | S | — | _TBD_ |
 | [IDEA-006](#idea-006-local-on-device-camera-ai-rep-detection) | Local on-device camera AI rep detection | `exploration` | `done` | M | — | [Feasibility Report](docs/explorations/local-camera-ai-detection.md) ([PR #3](https://github.com/boschmateo/bar-club/pull/3)) |
-| [IDEA-007](#idea-007-earned-weekly-progression--option-to-hold-previous-numbers) | Earned weekly progression & option to hold previous numbers | `feature` | `todo` | L | `IDEA-003` (done) | _TBD_ |
+| [IDEA-007](#idea-007-earned-weekly-progression--option-to-hold-previous-numbers) | Earned weekly progression & option to hold previous numbers | `feature` | `in-review` | L | `IDEA-003` (done) | [PR #5](https://github.com/boschmateo/bar-club/pull/5) |
 | [IDEA-008](#idea-008-unlockable--collectible-badges) | Unlockable & collectible badges | `feature` | `todo` | L | `IDEA-003` (done) | _TBD_ |
 | [IDEA-009](#idea-009-search-for-cheap-domains-for-spbaroffice) | Search for cheap domains for `spbaroffice` | `research` | `todo` | XS | — | _TBD_ |
 | [IDEA-010](#idea-010-live-bereal-style-daily-time-blocks-lock-past--upcoming-slots) | Live BeReal-style daily time blocks (lock past & upcoming slots) | `feature` | `done` | M–L | — | [PR #4](https://github.com/boschmateo/bar-club/pull/4) |
@@ -350,11 +350,11 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 
 ### IDEA-007: Earned weekly progression & option to hold previous numbers
 - **Type:** `feature`
-- **Status:** `todo`
+- **Status:** `in-review`
 - **Size:** L
 - **Suggested Branch:** `feat/idea-007-earned-progression-and-hold`
 - **Depends On:** `IDEA-003` (recommended — both touch target/completion logic in `server/db.ts`, `src/lib/stats.ts`, `SessionConsole.tsx`, `AccountSettingsView.tsx`, and `server/push.ts`)
-- **PR / Output:** _TBD_
+- **PR / Output:** [PR #5](https://github.com/boschmateo/bar-club/pull/5)
 
 #### Original Request
 > [18:09, 1/12/2026] Ru ✌🏼: Im concerned about progress. Maybe if a person doesn’t do X succesfull that week it doesnt move up. Also it can select staying with the numbers done in the last time if he isn’t progressing properly and can’t keep up with the progression.
@@ -401,13 +401,13 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 - `server/server.test.ts`, `src/lib/stats.test.ts`
 
 #### Acceptance Criteria
-- [ ] Admin can configure the weekly success threshold (`X` successful days/sessions per week) required to advance on Monday.
-- [ ] A user who hits the threshold advances by `+weeklyIncrement` the following Monday; a user who falls short stays at the same target.
-- [ ] A user can choose to stay at their previous/last completed numbers (hold progression) and resume progression anytime.
-- [ ] Server (`PUT /api/logs`, `PushService`) and client (`SessionConsole`, `HangTimer`, `AccountSettingsView`) always agree on the exact target number.
-- [ ] Existing users' historical logs and current baselines migrate safely without losing data or jumping unexpectedly.
-- [ ] Thorough unit & API tests cover qualifying weeks, missed weeks, hold/resume, and Monday rollovers.
-- [ ] `npm test`, `npm run typecheck`, and `npm run build` pass.
+- [x] Admin can configure the weekly success threshold (`X` successful days/sessions per week) required to advance on Monday.
+- [x] A user who hits the threshold advances by `+weeklyIncrement` the following Monday; a user who falls short stays at the same target.
+- [x] A user can choose to stay at their previous/last completed numbers (hold progression) and resume progression anytime.
+- [x] Server (`PUT /api/logs`, `PushService`) and client (`SessionConsole`, `HangTimer`, `AccountSettingsView`) always agree on the exact target number.
+- [x] Existing users' historical logs and current baselines migrate safely without losing data or jumping unexpectedly.
+- [x] Thorough unit & API tests cover qualifying weeks, missed weeks, hold/resume, and Monday rollovers.
+- [x] `npm test`, `npm run typecheck`, and `npm run build` pass.
 
 ---
 
