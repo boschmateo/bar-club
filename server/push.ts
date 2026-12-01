@@ -103,13 +103,17 @@ function formatTargetsLine(
   user: PublicUser,
   activeExercises: ExerciseDefinition[],
   dateKey: string,
+  maxItems = 4,
 ): string {
-  return activeExercises
+  const shown = activeExercises.slice(0, maxItems);
+  const summary = shown
     .map((ex) => {
       const target = computeTargetForDate(ex, user.targets[ex.id], user.joinedAt, dateKey);
       return ex.unit === 'seconds' ? `${target}s ${ex.name}` : `${target}× ${ex.name}`;
     })
     .join(' · ');
+  const extra = activeExercises.length - shown.length;
+  return extra > 0 ? `${summary} +${extra} more` : summary;
 }
 
 export type PushTransport = (
@@ -204,11 +208,19 @@ export class PushService {
       new Date(),
       this.db.getReminderPreferences(user.id).timezone,
     ).dateKey;
+    const requiredCount = Math.min(
+      Math.max(1, settings.requiredExercisesPerSession),
+      activeExercises.length,
+    );
     const targetSummary = formatTargetsLine(user, activeExercises, todayKey);
+    const body =
+      activeExercises.length > requiredCount
+        ? `Lock-screen nudges are working! Pick any ${requiredCount} of ${activeExercises.length} per set: ${targetSummary}`
+        : `Lock-screen nudges are working! Your targets: ${targetSummary}`;
 
     return this.sendToUser(user.id, {
       title: `${settings.clubName} · Reminders Active`,
-      body: `Lock-screen nudges are working! Your targets: ${targetSummary}`,
+      body,
       tag: 'spbaroffice-test',
       url: '/',
     });
@@ -218,6 +230,11 @@ export class PushService {
     const settings = this.db.getSettings(false);
     const activeExercises = this.db.listExercises(false);
     if (activeExercises.length === 0) return 0;
+
+    const requiredCount = Math.min(
+      Math.max(1, settings.requiredExercisesPerSession),
+      activeExercises.length,
+    );
 
     const candidates = this.db.listUsersWithPushSubscriptions();
     let totalNotified = 0;
@@ -243,17 +260,29 @@ export class PushService {
         // Skip if already sent for this (user, date, slot)
         if (this.db.hasReminderBeenSent(user.id, clock.dateKey, slot)) continue;
 
-        // Smart nudge: skip if user ALREADY completed all active exercises for this slot today!
-        const alreadyDone = activeExercises.every(
-          (ex) => dayLog[slot].exercises[ex.id]?.completed === true,
-        );
-        if (alreadyDone) continue;
+        // Smart nudge: skip once user has completed at least requiredCount active exercises for this slot!
+        let completedCount = 0;
+        for (const ex of activeExercises) {
+          if (dayLog[slot].exercises[ex.id]?.completed === true) {
+            completedCount += 1;
+          }
+        }
+        if (completedCount >= requiredCount) continue;
 
+        const remaining = requiredCount - completedCount;
         const targetsLine = formatTargetsLine(user, activeExercises, clock.dateKey);
-        const body =
-          slot === 'night'
-            ? `Finish your day strong: ${targetsLine}`
-            : `Time to hit the bar: ${targetsLine}`;
+        let body: string;
+        if (activeExercises.length > requiredCount) {
+          body =
+            completedCount > 0
+              ? `${remaining} more workout${remaining === 1 ? '' : 's'} to finish (${completedCount}/${requiredCount} done) · ${targetsLine}`
+              : `Pick any ${requiredCount} of ${activeExercises.length}: ${targetsLine}`;
+        } else {
+          body =
+            slot === 'night'
+              ? `Finish your day strong: ${targetsLine}`
+              : `Time to hit the bar: ${targetsLine}`;
+        }
 
         const res = await this.sendToUser(user.id, {
           title: `${settings.clubName} · ${SLOT_TITLES[slot]}`,

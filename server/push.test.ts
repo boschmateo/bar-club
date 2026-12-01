@@ -167,4 +167,101 @@ describe('Web Push Reminders & Scheduler', () => {
     expect(isDueWindow(640, 630, 10)).toBe(false);
     expect(isDueWindow(629, 630, 10)).toBe(false);
   });
+
+  it('skips push nudges once requiredExercisesPerSession is met out of a larger catalog, and still nudges when below threshold', async () => {
+    const db = new BarClubDb(':memory:');
+    const sentMessages: Array<{ payload: { title: string; body: string; tag: string } }> = [];
+    const pushService = new PushService(db, async (_sub, rawPayload) => {
+      sentMessages.push({
+        payload: JSON.parse(rawPayload) as { title: string; body: string; tag: string },
+      });
+    });
+
+    try {
+      // Expand catalog to 5 active workouts while requiredExercisesPerSession stays at default 3
+      db.createExercise({
+        name: 'Dips',
+        unit: 'reps',
+        defaultBaseline: 8,
+        weeklyIncrement: 1,
+        icon: 'dip',
+      });
+      db.createExercise({
+        name: 'Plank',
+        unit: 'seconds',
+        defaultBaseline: 45,
+        weeklyIncrement: 5,
+        icon: 'plank',
+      });
+      expect(db.listExercises(false)).toHaveLength(5);
+      expect(db.getSettings().requiredExercisesPerSession).toBe(3);
+
+      const user = db.createUser({
+        username: 'roger',
+        displayName: 'Roger',
+        role: 'Data Eng',
+        color: '#1D5CE0',
+        passwordHash: 'scrypt$00$00',
+        forceAdmin: true,
+      });
+
+      db.upsertPushSubscription({
+        userId: user.id,
+        endpoint: 'https://web.push.apple.com/subset-test',
+        p256dh: 'p256',
+        auth: 'auth',
+        timezone: 'Europe/Madrid',
+      });
+      db.upsertReminderPreferences(user.id, {
+        enabled: true,
+        timezone: 'Europe/Madrid',
+        amEnabled: true,
+        amTime: '10:30',
+        pmEnabled: true,
+        pmTime: '16:00',
+        nightEnabled: true,
+        nightTime: '21:00',
+        weekdaysOnly: true,
+      });
+
+      // Log: AM has 2/3 (incomplete), PM has 3/3 (complete subset), Night has 4/3 (bonus complete)
+      db.replaceUserDayLog(user, '2026-12-01', {
+        am: { pull_ups: true, dips: true },
+        pm: { dips: true, plank: true, push_ups: true },
+        night: { pull_ups: true, dead_hang: true, dips: true, plank: true },
+      });
+
+      // 10:32 Madrid (09:32 UTC): AM has only 2/3 -> MUST send nudge
+      const amSent = await pushService.evaluateDueReminders(new Date('2026-12-01T09:32:00Z'));
+      expect(amSent).toBe(1);
+      expect(sentMessages).toHaveLength(1);
+      expect(sentMessages[0].payload.title).toContain('Morning Set');
+      expect(sentMessages[0].payload.body).toContain('1 more workout');
+
+      // 16:02 Madrid (15:02 UTC): PM has 3 of 5 -> MUST skip!
+      const pmSent = await pushService.evaluateDueReminders(new Date('2026-12-01T15:02:00Z'));
+      expect(pmSent).toBe(0);
+
+      // 21:02 Madrid (20:02 UTC): Night has 4 of 5 -> MUST skip!
+      const nightSent = await pushService.evaluateDueReminders(new Date('2026-12-01T20:02:00Z'));
+      expect(nightSent).toBe(0);
+
+      // Lower requiredExercisesPerSession to 2 -> on next day, 2 of 5 skips nudge
+      db.updateSettings({ requiredExercisesPerSession: 2 });
+      db.replaceUserDayLog(user, '2026-12-02', {
+        am: { dips: true, plank: true },
+        pm: { dips: true },
+        night: {},
+      });
+
+      const wedAmSkipped = await pushService.evaluateDueReminders(new Date('2026-12-02T09:32:00Z'));
+      expect(wedAmSkipped).toBe(0);
+
+      const wedPmSent = await pushService.evaluateDueReminders(new Date('2026-12-02T15:02:00Z'));
+      expect(wedPmSent).toBe(1);
+    } finally {
+      pushService.stop();
+      db.close();
+    }
+  });
 });

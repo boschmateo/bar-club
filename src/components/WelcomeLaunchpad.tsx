@@ -2,6 +2,7 @@ import type { ExerciseDefinition, Member, SessionPeriod } from '../types';
 import {
   formatExerciseAmount,
   getActiveExercises,
+  getEffectiveRequiredCount,
   getInitials,
   getUserExerciseTarget,
 } from '../lib/stats';
@@ -10,13 +11,13 @@ import {
   ExerciseGlyph,
   ShareIosIcon,
   SmartphoneIcon,
-  StopwatchIcon,
 } from './Icons';
 
 interface WelcomeLaunchpadProps {
   clubName: string;
   currentUser: Member;
   exercises: ExerciseDefinition[];
+  requiredExercisesPerSession?: number;
   todayKey: string;
   preferredPeriod: SessionPeriod;
   onStartStopwatch: () => void;
@@ -34,6 +35,7 @@ export function WelcomeLaunchpad({
   clubName,
   currentUser,
   exercises,
+  requiredExercisesPerSession,
   todayKey,
   preferredPeriod,
   onStartStopwatch,
@@ -41,6 +43,11 @@ export function WelcomeLaunchpad({
   onDismiss,
 }: WelcomeLaunchpadProps) {
   const activeExercises = getActiveExercises(exercises);
+  const effectiveRequired = getEffectiveRequiredCount(
+    activeExercises.length,
+    requiredExercisesPerSession,
+  );
+  const isSubsetCatalog = activeExercises.length > effectiveRequired;
   const firstTimed = activeExercises.find((ex) => ex.unit === 'seconds') ?? null;
   const firstTimedTarget = firstTimed
     ? getUserExerciseTarget(currentUser, firstTimed, todayKey).target
@@ -85,7 +92,11 @@ export function WelcomeLaunchpad({
                 <CheckIcon size={11} />
               </span>
               <div className="launchpad-step-copy">
-                <span className="launchpad-step-label">Active Week 1 targets (per set)</span>
+                <span className="launchpad-step-label">
+                  {isSubsetCatalog
+                    ? `Active Week 1 targets (pick any ${effectiveRequired} of ${activeExercises.length} per set)`
+                    : 'Active Week 1 targets (per set)'}
+                </span>
                 <div className="launchpad-target-pills">
                   {activeExercises.map((ex) => {
                     const { target } = getUserExerciseTarget(currentUser, ex, todayKey);
@@ -116,7 +127,7 @@ export function WelcomeLaunchpad({
                       className="btn btn-primary btn-sm"
                       onClick={onStartStopwatch}
                     >
-                      <StopwatchIcon size={14} />
+                      <ExerciseGlyph kind={firstTimed.icon} size={14} />
                       <span>
                         Run {firstTimedTarget}s {firstTimed.name} Stopwatch
                       </span>
@@ -129,7 +140,11 @@ export function WelcomeLaunchpad({
                     onClick={() => onCheckFirstSession(preferredPeriod)}
                   >
                     <CheckIcon size={14} />
-                    <span>Mark {PERIOD_TITLE[preferredPeriod]} Done</span>
+                    <span>
+                      {isSubsetCatalog
+                        ? `Complete ${effectiveRequired} for ${PERIOD_TITLE[preferredPeriod]}`
+                        : `Mark ${PERIOD_TITLE[preferredPeriod]} Done`}
+                    </span>
                   </button>
                 </div>
               </div>

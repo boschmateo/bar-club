@@ -90,13 +90,31 @@ export function formatWeeklyIncrement(increment: number, unit: ExerciseUnit): st
   return unit === 'seconds' ? `+${increment}s/wk` : `+${increment}/wk`;
 }
 
+export const DEFAULT_REQUIRED_EXERCISES = 3;
+export const MIN_REQUIRED_EXERCISES = 1;
+export const MAX_REQUIRED_EXERCISES = 20;
+
+export function getEffectiveRequiredCount(
+  activeExerciseCount: number,
+  requiredExercisesPerSession = DEFAULT_REQUIRED_EXERCISES,
+): number {
+  if (activeExerciseCount <= 0) return 0;
+  const raw = Number.isFinite(requiredExercisesPerSession)
+    ? Math.round(requiredExercisesPerSession)
+    : DEFAULT_REQUIRED_EXERCISES;
+  const clamped = Math.max(MIN_REQUIRED_EXERCISES, Math.min(MAX_REQUIRED_EXERCISES, raw));
+  return Math.min(clamped, activeExerciseCount);
+}
+
 export function getSlotStatus(
   session: SessionLog | undefined,
   activeExercises: ExerciseDefinition[],
+  requiredExercisesPerSession = DEFAULT_REQUIRED_EXERCISES,
 ): SlotStatus {
   const totalCount = activeExercises.length;
-  if (!session || totalCount === 0) {
-    return { done: false, completedCount: 0, totalCount };
+  const requiredCount = getEffectiveRequiredCount(totalCount, requiredExercisesPerSession);
+  if (!session || totalCount === 0 || requiredCount === 0) {
+    return { done: false, completedCount: 0, requiredCount, totalCount, bonusCount: 0 };
   }
   let completedCount = 0;
   for (const ex of activeExercises) {
@@ -104,28 +122,52 @@ export function getSlotStatus(
       completedCount += 1;
     }
   }
+  const done = completedCount >= requiredCount;
   return {
-    done: completedCount === totalCount,
+    done,
     completedCount,
+    requiredCount,
     totalCount,
+    bonusCount: done ? Math.max(0, completedCount - requiredCount) : 0,
   };
+}
+
+/**
+ * Picks the exact unchecked exercises to mark completed when a user taps the
+ * slot's quick-complete button. When activeExercises.length > requiredCount,
+ * this checks only enough top active exercises to meet requiredCount rather than
+ * silently marking every exercise in a large catalog.
+ */
+export function selectExercisesToCompleteSlot(
+  session: SessionLog | undefined,
+  activeExercises: ExerciseDefinition[],
+  requiredExercisesPerSession = DEFAULT_REQUIRED_EXERCISES,
+): ExerciseDefinition[] {
+  const status = getSlotStatus(session, activeExercises, requiredExercisesPerSession);
+  if (status.done) return [];
+  const needed = Math.max(0, status.requiredCount - status.completedCount);
+  if (needed === 0) return [];
+  const unchecked = activeExercises.filter((ex) => !session?.exercises[ex.id]?.completed);
+  return unchecked.slice(0, needed);
 }
 
 export function isSessionComplete(
   session: SessionLog | undefined,
   activeExercises: ExerciseDefinition[],
+  requiredExercisesPerSession = DEFAULT_REQUIRED_EXERCISES,
 ): boolean {
-  return getSlotStatus(session, activeExercises).done;
+  return getSlotStatus(session, activeExercises, requiredExercisesPerSession).done;
 }
 
 export function getCompletedSessionsForDay(
   day: DayLog | undefined,
   activeExercises: ExerciseDefinition[],
+  requiredExercisesPerSession = DEFAULT_REQUIRED_EXERCISES,
 ): number {
   if (!day) return 0;
   let count = 0;
   for (const slot of SESSION_PERIODS) {
-    if (isSessionComplete(day[slot], activeExercises)) count += 1;
+    if (isSessionComplete(day[slot], activeExercises, requiredExercisesPerSession)) count += 1;
   }
   return count;
 }
@@ -139,9 +181,10 @@ export function doesDayQualifyForStreak(
   day: DayLog | undefined,
   activeExercises: ExerciseDefinition[],
   rule: StreakRule,
+  requiredExercisesPerSession = DEFAULT_REQUIRED_EXERCISES,
 ): boolean {
   if (!day) return false;
-  const completed = getCompletedSessionsForDay(day, activeExercises);
+  const completed = getCompletedSessionsForDay(day, activeExercises, requiredExercisesPerSession);
   if (rule === 'full') return completed === 3;
   if (rule === 'two') return completed >= 2;
   return completed >= 1;
@@ -159,13 +202,24 @@ export function computeStreaks(
   streakAtRiskToday: boolean;
 } {
   const logs = memberLogs ?? {};
-  const qualifiedToday = doesDayQualifyForStreak(logs[todayKey], activeExercises, settings.streakRule);
+  const requiredPerSession = settings.requiredExercisesPerSession ?? DEFAULT_REQUIRED_EXERCISES;
+  const qualifiedToday = doesDayQualifyForStreak(
+    logs[todayKey],
+    activeExercises,
+    settings.streakRule,
+    requiredPerSession,
+  );
 
   let currentStreak = qualifiedToday ? 1 : 0;
   let cursor = addDays(todayKey, -1);
 
   for (let steps = 0; steps < 730; steps++) {
-    const qualifies = doesDayQualifyForStreak(logs[cursor], activeExercises, settings.streakRule);
+    const qualifies = doesDayQualifyForStreak(
+      logs[cursor],
+      activeExercises,
+      settings.streakRule,
+      requiredPerSession,
+    );
     if (qualifies) {
       currentStreak += 1;
     } else if (isRequiredDay(cursor, settings.schedule)) {
@@ -186,7 +240,14 @@ export function computeStreaks(
     let run = 0;
     let scan = dateKeys[0];
     while (scan <= todayKey) {
-      if (doesDayQualifyForStreak(logs[scan], activeExercises, settings.streakRule)) {
+      if (
+        doesDayQualifyForStreak(
+          logs[scan],
+          activeExercises,
+          settings.streakRule,
+          requiredPerSession,
+        )
+      ) {
         run += 1;
         if (run > bestStreak) bestStreak = run;
       } else if (isRequiredDay(scan, settings.schedule)) {
@@ -226,6 +287,7 @@ export function computeMemberStats(
   period: LeaderboardPeriod = 'month',
 ): MemberStats {
   const activeExercises = getActiveExercises(exercises);
+  const requiredPerSession = settings.requiredExercisesPerSession ?? DEFAULT_REQUIRED_EXERCISES;
   const memberLogs = logs[member.id] ?? {};
   const { currentStreak, bestStreak, qualifiedToday, streakAtRiskToday } = computeStreaks(
     memberLogs,
@@ -236,9 +298,9 @@ export function computeMemberStats(
 
   const todayLog = getDayLog(logs, member.id, todayKey);
   const todaySlots: Record<SessionPeriod, SlotStatus> = {
-    am: getSlotStatus(todayLog.am, activeExercises),
-    pm: getSlotStatus(todayLog.pm, activeExercises),
-    night: getSlotStatus(todayLog.night, activeExercises),
+    am: getSlotStatus(todayLog.am, activeExercises, requiredPerSession),
+    pm: getSlotStatus(todayLog.pm, activeExercises, requiredPerSession),
+    night: getSlotStatus(todayLog.night, activeExercises, requiredPerSession),
   };
 
   const loggedKeys = Object.keys(memberLogs)
@@ -269,9 +331,9 @@ export function computeMemberStats(
     const day = memberLogs[key];
     if (!day) continue;
 
-    const amDone = isSessionComplete(day.am, activeExercises);
-    const pmDone = isSessionComplete(day.pm, activeExercises);
-    const nightDone = isSessionComplete(day.night, activeExercises);
+    const amDone = isSessionComplete(day.am, activeExercises, requiredPerSession);
+    const pmDone = isSessionComplete(day.pm, activeExercises, requiredPerSession);
+    const nightDone = isSessionComplete(day.night, activeExercises, requiredPerSession);
 
     if (amDone) {
       amSessions += 1;
@@ -288,7 +350,10 @@ export function computeMemberStats(
     if (amDone && pmDone && nightDone) fullDays += 1;
     if (amDone || pmDone || nightDone) activeDays += 1;
 
-    if (required && doesDayQualifyForStreak(day, activeExercises, settings.streakRule)) {
+    if (
+      required &&
+      doesDayQualifyForStreak(day, activeExercises, settings.streakRule, requiredPerSession)
+    ) {
       qualifiedRequiredDays += 1;
     }
 
@@ -318,9 +383,9 @@ export function computeMemberStats(
     return {
       dateKey,
       slots: {
-        am: getSlotStatus(day.am, activeExercises),
-        pm: getSlotStatus(day.pm, activeExercises),
-        night: getSlotStatus(day.night, activeExercises),
+        am: getSlotStatus(day.am, activeExercises, requiredPerSession),
+        pm: getSlotStatus(day.pm, activeExercises, requiredPerSession),
+        night: getSlotStatus(day.night, activeExercises, requiredPerSession),
       },
       isWeekend: isWeekendKey(dateKey),
     };

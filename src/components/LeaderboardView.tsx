@@ -13,7 +13,7 @@ import {
   getUserExerciseTarget,
   sortLeaderboard,
 } from '../lib/stats';
-import { FlameIcon, MoonNightIcon, SunAmIcon, SunsetPmIcon } from './Icons';
+import { ExerciseGlyph, FlameIcon, MoonNightIcon, SunAmIcon, SunsetPmIcon } from './Icons';
 
 interface LeaderboardViewProps {
   state: AppState;
@@ -36,6 +36,7 @@ export function LeaderboardView({
   const [selectedHeatDate, setSelectedHeatDate] = useState<string | null>(null);
 
   const activeExercises = useMemo(() => getActiveExercises(state.exercises), [state.exercises]);
+  const requiredPerSession = state.settings.requiredExercisesPerSession;
 
   const stats = useMemo(() => {
     const raw = state.members.map((m) =>
@@ -169,12 +170,15 @@ export function LeaderboardView({
               </strong>
             </span>
             <span className="office-goal-stats">
-              {activeExercises
-                .map(
-                  (ex) =>
-                    `${formatExerciseTotal(teamTotals.exerciseTotals[ex.id] ?? 0, ex.unit)} ${ex.name.toLowerCase()}`,
-                )
-                .join(' · ')}
+              {activeExercises.map((ex) => (
+                <span key={ex.id} className="office-goal-ex-chip">
+                  <ExerciseGlyph kind={ex.icon} size={12} className="exercise-icon" />
+                  <span>
+                    {formatExerciseTotal(teamTotals.exerciseTotals[ex.id] ?? 0, ex.unit)}{' '}
+                    {ex.name.toLowerCase()}
+                  </span>
+                </span>
+              ))}
             </span>
           </div>
           <div className="office-goal-track">
@@ -260,14 +264,22 @@ export function LeaderboardView({
                       <span className="mobile-metric-chip">
                         <strong>{row.fullDays}</strong> 3/3 days
                       </span>
-                      {activeExercises.slice(0, 3).map((ex) => (
-                        <span key={ex.id} className="mobile-metric-chip">
-                          <strong>
-                            {formatExerciseTotal(row.exerciseTotals[ex.id] ?? 0, ex.unit)}
-                          </strong>{' '}
-                          {ex.name}
-                        </span>
-                      ))}
+                      {[...activeExercises]
+                        .sort((a, b) => {
+                          const aHas = (row.exerciseTotals[a.id] ?? 0) > 0 ? 1 : 0;
+                          const bHas = (row.exerciseTotals[b.id] ?? 0) > 0 ? 1 : 0;
+                          return bHas - aHas;
+                        })
+                        .slice(0, 3)
+                        .map((ex) => (
+                          <span key={ex.id} className="mobile-metric-chip is-exercise">
+                            <ExerciseGlyph kind={ex.icon} size={12} className="exercise-icon" />
+                            <strong>
+                              {formatExerciseTotal(row.exerciseTotals[ex.id] ?? 0, ex.unit)}
+                            </strong>{' '}
+                            {ex.name}
+                          </span>
+                        ))}
                     </div>
 
                     <div className="mobile-standing-consistency">
@@ -321,7 +333,12 @@ export function LeaderboardView({
                 </th>
                 <th>3/3 Days</th>
                 {activeExercises.map((ex) => (
-                  <th key={ex.id}>{ex.name}</th>
+                  <th key={ex.id}>
+                    <span className="th-exercise">
+                      <ExerciseGlyph kind={ex.icon} size={13} className="exercise-icon" />
+                      <span>{ex.name}</span>
+                    </span>
+                  </th>
                 ))}
                 <th>
                   <button
@@ -338,11 +355,13 @@ export function LeaderboardView({
               {stats.map((row, idx) => {
                 const isMe = row.member.id === activeMemberId;
                 const currentTargetLine = activeExercises
+                  .slice(0, 4)
                   .map((ex) => {
                     const { target } = getUserExerciseTarget(row.member, ex, todayKey);
                     return formatExerciseAmount(target, ex.unit);
                   })
                   .join(' / ');
+                const extraTargetsCount = Math.max(0, activeExercises.length - 4);
 
                 return (
                   <tr key={row.member.id} className={isMe ? 'is-active-row' : ''}>
@@ -365,6 +384,7 @@ export function LeaderboardView({
                           {isMe && <span className="you-tag">You</span>}
                           <span className="table-role">
                             {row.member.role} · This wk: {currentTargetLine}
+                            {extraTargetsCount > 0 ? ` +${extraTargetsCount}` : ''}
                           </span>
                         </span>
                       </button>
@@ -446,7 +466,11 @@ export function LeaderboardView({
               let done = 0;
               const max = Math.max(1, state.members.length * 3);
               for (const m of state.members) {
-                done += getCompletedSessionsForDay(getDayLog(state.logs, m.id, dateKey), activeExercises);
+                done += getCompletedSessionsForDay(
+                  getDayLog(state.logs, m.id, dateKey),
+                  activeExercises,
+                  requiredPerSession,
+                );
               }
               const pct = done / max;
               level = done === 0 ? 0 : pct >= 0.85 ? 4 : pct >= 0.55 ? 3 : pct >= 0.25 ? 2 : 1;
@@ -455,6 +479,7 @@ export function LeaderboardView({
               const count = getCompletedSessionsForDay(
                 getDayLog(state.logs, heatmapTarget, dateKey),
                 activeExercises,
+                requiredPerSession,
               );
               level = count === 3 ? 4 : count === 2 ? 3 : count === 1 ? 2 : 0;
               title = `${formatShortDate(dateKey)}: ${count}/3 sessions`;
@@ -487,6 +512,7 @@ export function LeaderboardView({
                   done += getCompletedSessionsForDay(
                     getDayLog(state.logs, m.id, inspectKey),
                     activeExercises,
+                    requiredPerSession,
                   );
                 }
                 return `${formatShortDate(inspectKey)} · ${done}/${max} office sets`;
@@ -494,6 +520,7 @@ export function LeaderboardView({
               const count = getCompletedSessionsForDay(
                 getDayLog(state.logs, heatmapTarget, inspectKey),
                 activeExercises,
+                requiredPerSession,
               );
               return `${formatShortDate(inspectKey)} · ${count}/3 sets`;
             })()}

@@ -24,7 +24,7 @@ import type {
   StreakRule,
   StreakSchedule,
 } from './db.ts';
-import { SESSION_PERIODS, getLocalTodayKey } from './db.ts';
+import { SESSION_PERIODS, getLocalTodayKey, isExerciseIconKind } from './db.ts';
 import type { PushService } from './push.ts';
 
 const ALLOWED_COLORS = new Set([
@@ -112,6 +112,15 @@ function isSecureRequest(req: http.IncomingMessage, forcedSecure: boolean): bool
   return false;
 }
 
+function parseFiniteNumber(raw: unknown): number | null {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
 function parseBaselinesRecord(raw: unknown): Record<string, number> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const out: Record<string, number> = {};
@@ -156,6 +165,7 @@ function buildBoardPayload(db: BarClubDb, currentUser: PublicUser | null) {
     settings: {
       schedule: settings.schedule,
       streakRule: settings.streakRule,
+      requiredExercisesPerSession: settings.requiredExercisesPerSession,
       hasInviteCode: settings.hasInviteCode,
       ...(currentUser?.isAdmin ? { inviteCode: settings.inviteCode ?? '' } : {}),
     },
@@ -396,10 +406,13 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         const unit: ExerciseUnit = body.unit === 'seconds' ? 'seconds' : 'reps';
         const defaultBaseline = Number(body.defaultBaseline ?? (unit === 'seconds' ? 30 : 10));
         const weeklyIncrement = Number(body.weeklyIncrement ?? (unit === 'seconds' ? 5 : 1));
-        const icon =
-          body.icon === 'pullup' || body.icon === 'hang' || body.icon === 'pushup'
-            ? (body.icon as ExerciseIconKind)
-            : undefined;
+        if (body.icon !== undefined && body.icon !== '' && !isExerciseIconKind(body.icon)) {
+          sendJson(res, 400, { error: 'Invalid exercise icon.' });
+          return;
+        }
+        const icon: ExerciseIconKind | undefined = isExerciseIconKind(body.icon)
+          ? body.icon
+          : undefined;
 
         db.createExercise({ name, unit, defaultBaseline, weeklyIncrement, icon });
         const freshUser = db.getSessionUser(tokenHash!);
@@ -415,24 +428,42 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         }
         const exId = decodeURIComponent(exerciseMatch[1]);
         const body = await readJsonBody(req);
+        if (body.name !== undefined) {
+          const cleanName = typeof body.name === 'string' ? body.name.trim() : '';
+          if (!cleanName || cleanName.length > 32) {
+            sendJson(res, 400, { error: 'Exercise name must be 1 to 32 characters.' });
+            return;
+          }
+        }
+        if (body.icon !== undefined && !isExerciseIconKind(body.icon)) {
+          sendJson(res, 400, { error: 'Invalid exercise icon.' });
+          return;
+        }
         try {
+          const parsedDefaultBaseline =
+            body.defaultBaseline !== undefined ? parseFiniteNumber(body.defaultBaseline) : null;
+          const parsedWeeklyIncrement =
+            body.weeklyIncrement !== undefined ? parseFiniteNumber(body.weeklyIncrement) : null;
+          const parsedSortOrder =
+            body.sortOrder !== undefined ? parseFiniteNumber(body.sortOrder) : null;
           const updated = db.updateExercise(exId, {
             name: typeof body.name === 'string' ? body.name : undefined,
             unit:
               body.unit === 'reps' || body.unit === 'seconds'
                 ? (body.unit as ExerciseUnit)
                 : undefined,
-            defaultBaseline:
-              typeof body.defaultBaseline === 'number' ? body.defaultBaseline : undefined,
-            weeklyIncrement:
-              typeof body.weeklyIncrement === 'number' ? body.weeklyIncrement : undefined,
+            defaultBaseline: parsedDefaultBaseline ?? undefined,
+            weeklyIncrement: parsedWeeklyIncrement ?? undefined,
+            icon: isExerciseIconKind(body.icon) ? body.icon : undefined,
+            sortOrder: parsedSortOrder ?? undefined,
             active: typeof body.active === 'boolean' ? body.active : undefined,
           });
           if (!updated) {
             sendJson(res, 404, { error: 'Exercise not found.' });
             return;
           }
-          sendJson(res, 200, buildBoardPayload(db, currentUser));
+          const freshUser = db.getSessionUser(tokenHash!);
+          sendJson(res, 200, buildBoardPayload(db, freshUser));
         } catch (err) {
           if (err instanceof Error && err.message === 'LAST_ACTIVE_EXERCISE') {
             sendJson(res, 400, { error: 'Keep at least one active exercise in the routine.' });
@@ -453,6 +484,15 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           return;
         }
         const body = await readJsonBody(req);
+        let requiredExercisesPerSession: number | undefined;
+        if (body.requiredExercisesPerSession !== undefined) {
+          const parsed = parseFiniteNumber(body.requiredExercisesPerSession);
+          if (parsed === null) {
+            sendJson(res, 400, { error: 'Invalid minimum workouts per session.' });
+            return;
+          }
+          requiredExercisesPerSession = parsed;
+        }
         db.updateSettings({
           clubName: typeof body.clubName === 'string' ? body.clubName : undefined,
           schedule:
@@ -463,6 +503,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
             body.streakRule === 'full' || body.streakRule === 'two' || body.streakRule === 'any'
               ? (body.streakRule as StreakRule)
               : undefined,
+          requiredExercisesPerSession,
           inviteCode: typeof body.inviteCode === 'string' ? body.inviteCode : undefined,
         });
         sendJson(res, 200, buildBoardPayload(db, currentUser));

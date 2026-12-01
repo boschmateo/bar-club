@@ -10,7 +10,37 @@ export const SESSION_PERIODS: readonly SessionPeriod[] = ['am', 'pm', 'night'];
 export type StreakSchedule = 'weekdays' | 'everyday';
 export type StreakRule = 'full' | 'two' | 'any';
 export type ExerciseUnit = 'reps' | 'seconds';
-export type ExerciseIconKind = 'pullup' | 'hang' | 'pushup' | 'generic';
+
+export const EXERCISE_ICON_KINDS = [
+  'pullup',
+  'hang',
+  'pushup',
+  'dip',
+  'squat',
+  'plank',
+  'lunge',
+  'burpee',
+  'core',
+  'row',
+  'muscleup',
+  'jumprope',
+  'cardio',
+  'kettlebell',
+  'stretch',
+  'generic',
+] as const;
+
+export type ExerciseIconKind = (typeof EXERCISE_ICON_KINDS)[number];
+
+const EXERCISE_ICON_SET = new Set<string>(EXERCISE_ICON_KINDS);
+
+export function isExerciseIconKind(value: unknown): value is ExerciseIconKind {
+  return typeof value === 'string' && EXERCISE_ICON_SET.has(value);
+}
+
+export const DEFAULT_REQUIRED_EXERCISES = 3;
+export const MIN_REQUIRED_EXERCISES = 1;
+export const MAX_REQUIRED_EXERCISES = 20;
 
 export interface ExerciseDefinition {
   id: string;
@@ -49,6 +79,7 @@ export interface ClubSettingsRecord {
   clubName: string;
   schedule: StreakSchedule;
   streakRule: StreakRule;
+  requiredExercisesPerSession: number;
   hasInviteCode: boolean;
   inviteCode?: string;
   updatedAt: string;
@@ -95,6 +126,7 @@ interface SettingsRow {
   club_name: string;
   schedule: string;
   streak_rule: string;
+  required_exercises_per_session?: number;
   pull_ups_target?: number;
   hang_seconds_target?: number;
   push_ups_target?: number;
@@ -255,6 +287,7 @@ export class BarClubDb {
         club_name TEXT NOT NULL DEFAULT 'SPBarOffice',
         schedule TEXT NOT NULL DEFAULT 'weekdays',
         streak_rule TEXT NOT NULL DEFAULT 'full',
+        required_exercises_per_session INTEGER NOT NULL DEFAULT 3,
         pull_ups_target INTEGER NOT NULL DEFAULT 5,
         hang_seconds_target INTEGER NOT NULL DEFAULT 60,
         push_ups_target INTEGER NOT NULL DEFAULT 10,
@@ -356,6 +389,16 @@ export class BarClubDb {
       CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
     `);
 
+    // Idempotent, non-destructive migration for existing production databases
+    const settingsCols = this.db
+      .prepare('PRAGMA table_info(club_settings)')
+      .all() as unknown as Array<{ name: string }>;
+    if (!settingsCols.some((c) => c.name === 'required_exercises_per_session')) {
+      this.db.exec(
+        `ALTER TABLE club_settings ADD COLUMN required_exercises_per_session INTEGER NOT NULL DEFAULT ${DEFAULT_REQUIRED_EXERCISES};`,
+      );
+    }
+
     const existingSettings = this.db.prepare('SELECT * FROM club_settings WHERE id = 1').get() as
       | SettingsRow
       | undefined;
@@ -364,10 +407,10 @@ export class BarClubDb {
       this.db
         .prepare(
           `INSERT INTO club_settings
-            (id, club_name, schedule, streak_rule, pull_ups_target, hang_seconds_target, push_ups_target, invite_code, updated_at)
-           VALUES (1, 'SPBarOffice', 'weekdays', 'full', 5, 60, 10, '', ?)`,
+            (id, club_name, schedule, streak_rule, required_exercises_per_session, pull_ups_target, hang_seconds_target, push_ups_target, invite_code, updated_at)
+           VALUES (1, 'SPBarOffice', 'weekdays', 'full', ?, 5, 60, 10, '', ?)`,
         )
-        .run(nowIso);
+        .run(DEFAULT_REQUIRED_EXERCISES, nowIso);
     }
 
     // Seed default exercises if table is empty (inheriting any customized legacy club targets)
@@ -467,11 +510,17 @@ export class BarClubDb {
 
     const streakRule: StreakRule =
       row.streak_rule === 'any' || row.streak_rule === 'two' ? row.streak_rule : 'full';
+    const requiredExercisesPerSession = clampInt(
+      Number(row.required_exercises_per_session ?? DEFAULT_REQUIRED_EXERCISES),
+      MIN_REQUIRED_EXERCISES,
+      MAX_REQUIRED_EXERCISES,
+    );
 
     const record: ClubSettingsRecord = {
       clubName: row.club_name,
       schedule: row.schedule === 'everyday' ? 'everyday' : 'weekdays',
       streakRule,
+      requiredExercisesPerSession,
       hasInviteCode: row.invite_code.trim().length > 0,
       updatedAt: row.updated_at,
     };
@@ -493,6 +542,7 @@ export class BarClubDb {
     clubName?: string;
     schedule?: StreakSchedule;
     streakRule?: StreakRule;
+    requiredExercisesPerSession?: number;
     inviteCode?: string;
   }): ClubSettingsRecord {
     const current = this.getSettings(true);
@@ -505,6 +555,15 @@ export class BarClubDb {
       patch.streakRule === 'any' || patch.streakRule === 'two' || patch.streakRule === 'full'
         ? patch.streakRule
         : current.streakRule;
+    const requiredExercisesPerSession =
+      patch.requiredExercisesPerSession !== undefined &&
+      Number.isFinite(patch.requiredExercisesPerSession)
+        ? clampInt(
+            patch.requiredExercisesPerSession,
+            MIN_REQUIRED_EXERCISES,
+            MAX_REQUIRED_EXERCISES,
+          )
+        : current.requiredExercisesPerSession;
     const inviteCode =
       patch.inviteCode !== undefined
         ? patch.inviteCode.trim().slice(0, 40)
@@ -514,10 +573,17 @@ export class BarClubDb {
     this.db
       .prepare(
         `UPDATE club_settings
-         SET club_name = ?, schedule = ?, streak_rule = ?, invite_code = ?, updated_at = ?
+         SET club_name = ?, schedule = ?, streak_rule = ?, required_exercises_per_session = ?, invite_code = ?, updated_at = ?
          WHERE id = 1`,
       )
-      .run(clubName, schedule, streakRule, inviteCode, updatedAt);
+      .run(
+        clubName,
+        schedule,
+        streakRule,
+        requiredExercisesPerSession,
+        inviteCode,
+        updatedAt,
+      );
 
     return this.getSettings(true);
   }
@@ -565,12 +631,11 @@ export class BarClubDb {
     const unit: ExerciseUnit = input.unit === 'seconds' ? 'seconds' : 'reps';
     const defaultBaseline = clampInt(input.defaultBaseline, 1, 600);
     const weeklyIncrement = clampInt(input.weeklyIncrement, 0, 120);
-    const icon: ExerciseIconKind =
-      input.icon === 'pullup' || input.icon === 'hang' || input.icon === 'pushup'
-        ? input.icon
-        : unit === 'seconds'
-          ? 'hang'
-          : 'generic';
+    const icon: ExerciseIconKind = isExerciseIconKind(input.icon)
+      ? input.icon
+      : unit === 'seconds'
+        ? 'hang'
+        : 'generic';
     const nowIso = new Date().toISOString();
     const todayKey = getLocalTodayKey();
 
@@ -619,6 +684,8 @@ export class BarClubDb {
       unit?: ExerciseUnit;
       defaultBaseline?: number;
       weeklyIncrement?: number;
+      icon?: ExerciseIconKind;
+      sortOrder?: number;
       active?: boolean;
     },
   ): ExerciseDefinition | null {
@@ -630,6 +697,11 @@ export class BarClubDb {
       patch.unit === 'seconds' || patch.unit === 'reps' ? patch.unit : existing.unit;
     const defaultBaseline = clampInt(patch.defaultBaseline ?? existing.defaultBaseline, 1, 600);
     const weeklyIncrement = clampInt(patch.weeklyIncrement ?? existing.weeklyIncrement, 0, 120);
+    const icon: ExerciseIconKind = isExerciseIconKind(patch.icon) ? patch.icon : existing.icon;
+    const sortOrder =
+      patch.sortOrder !== undefined && Number.isFinite(patch.sortOrder)
+        ? clampInt(patch.sortOrder, 0, 1000)
+        : existing.sortOrder;
     const active = patch.active !== undefined ? patch.active : existing.active;
 
     // Prevent archiving the last remaining active exercise
@@ -640,13 +712,36 @@ export class BarClubDb {
       }
     }
 
-    this.db
-      .prepare(
-        `UPDATE exercises
-         SET name = ?, unit = ?, default_baseline = ?, weekly_increment = ?, active = ?
-         WHERE id = ?`,
-      )
-      .run(name, unit, defaultBaseline, weeklyIncrement, active ? 1 : 0, id);
+    const restoring = active && !existing.active;
+    const todayKey = getLocalTodayKey();
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db
+        .prepare(
+          `UPDATE exercises
+           SET name = ?, unit = ?, default_baseline = ?, weekly_increment = ?, icon = ?, sort_order = ?, active = ?
+           WHERE id = ?`,
+        )
+        .run(name, unit, defaultBaseline, weeklyIncrement, icon, sortOrder, active ? 1 : 0, id);
+
+      // When restoring an archived workout, seed any members who joined while it was archived
+      if (restoring) {
+        const users = this.db.prepare('SELECT id FROM users').all() as unknown as Array<{ id: string }>;
+        const insertTarget = this.db.prepare(
+          `INSERT OR IGNORE INTO user_exercise_targets (user_id, exercise_id, baseline, started_at)
+           VALUES (?, ?, ?, ?)`,
+        );
+        for (const u of users) {
+          insertTarget.run(u.id, id, defaultBaseline, todayKey);
+        }
+      }
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
 
     return this.getExerciseById(id);
   }
@@ -1322,8 +1417,7 @@ export function createEmptyDayLog(): DayLog {
 }
 
 function mapExerciseRow(row: ExerciseRow): ExerciseDefinition {
-  const icon: ExerciseIconKind =
-    row.icon === 'pullup' || row.icon === 'hang' || row.icon === 'pushup' ? row.icon : 'generic';
+  const icon: ExerciseIconKind = isExerciseIconKind(row.icon) ? row.icon : 'generic';
   return {
     id: row.id,
     name: row.name,

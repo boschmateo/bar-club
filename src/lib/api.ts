@@ -119,6 +119,8 @@ export function updateExercise(
     unit?: ExerciseUnit;
     defaultBaseline?: number;
     weeklyIncrement?: number;
+    icon?: ExerciseIconKind;
+    sortOrder?: number;
     active?: boolean;
   },
 ): Promise<AppState> {

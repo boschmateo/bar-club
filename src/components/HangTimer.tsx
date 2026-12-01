@@ -5,10 +5,10 @@ import { playTimerCue, triggerHaptic } from '../lib/audio';
 import { getUserExerciseTarget } from '../lib/stats';
 import {
   CheckIcon,
+  ExerciseGlyph,
   PauseIcon,
   PlayIcon,
   ResetIcon,
-  StopwatchIcon,
   VolumeOffIcon,
   VolumeOnIcon,
 } from './Icons';
@@ -221,7 +221,7 @@ export function HangTimer({
     >
       <div className="hang-timer-top">
         <div className="hang-timer-title">
-          <StopwatchIcon size={16} />
+          <ExerciseGlyph kind={activeExercise.icon} size={16} />
           {timedExercises.length > 1 ? (
             <select
               className="timer-ex-select"

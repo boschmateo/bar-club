@@ -2,6 +2,7 @@ import type { AppView, ExerciseDefinition, Member } from '../types';
 import {
   formatExerciseAmount,
   getActiveExercises,
+  getEffectiveRequiredCount,
   getInitials,
   getUserExerciseTarget,
 } from '../lib/stats';
@@ -17,6 +18,7 @@ import {
 interface HeaderProps {
   clubName: string;
   exercises: ExerciseDefinition[];
+  requiredExercisesPerSession?: number;
   todayKey: string;
   activeView: AppView;
   onChangeView: (view: AppView) => void;
@@ -43,6 +45,7 @@ const NAV_ITEMS: Array<{
 export function Header({
   clubName,
   exercises,
+  requiredExercisesPerSession,
   todayKey,
   activeView,
   onChangeView,
@@ -54,7 +57,18 @@ export function Header({
   onLogout,
 }: HeaderProps) {
   const activeExercises = getActiveExercises(exercises);
-  const formulaSummary = activeExercises
+  const effectiveRequired = getEffectiveRequiredCount(
+    activeExercises.length,
+    requiredExercisesPerSession,
+  );
+  const isSubsetCatalog = activeExercises.length > effectiveRequired;
+  const fullFormulaSummary = activeExercises
+    .map((ex) => {
+      const { target } = getUserExerciseTarget(currentUser, ex, todayKey);
+      return `${formatExerciseAmount(target, ex.unit)} ${ex.name}`;
+    })
+    .join(' · ');
+  const compactFormulaSummary = activeExercises
     .slice(0, 4)
     .map((ex) => {
       const { target } = getUserExerciseTarget(currentUser, ex, todayKey);
@@ -91,9 +105,10 @@ export function Header({
               </span>
               <span className="brand-copy">
                 <span className="brand-name">{clubName}</span>
-                <span className="brand-formula">
-                  {formulaSummary}
-                  {activeExercises.length > 4 ? ` +${activeExercises.length - 4}` : ''} · 3×/day
+                <span className="brand-formula" title={fullFormulaSummary || undefined}>
+                  {isSubsetCatalog
+                    ? `Pick ${effectiveRequired} of ${activeExercises.length} workouts · 3×/day`
+                    : `${compactFormulaSummary}${activeExercises.length > 4 ? ` +${activeExercises.length - 4}` : ''} · 3×/day`}
                 </span>
               </span>
             </button>

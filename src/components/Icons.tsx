@@ -74,6 +74,183 @@ export function RepBadgeIcon({ size = 16, ...props }: IconProps) {
   );
 }
 
+export function DipIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M3 10h5v9" />
+      <path d="M21 10h-5v9" />
+      <path d="M12 17V5.5" />
+      <path d="M9.5 8L12 5.5 14.5 8" />
+    </svg>
+  );
+}
+
+export function SquatIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <circle cx="12" cy="5.5" r="1.9" />
+      <path d="M11.5 7.5L8.5 13.5h6.5l-1.5 6" />
+      <path d="M10.5 10h6.5" />
+      <path d="M4.5 19.5h15" />
+    </svg>
+  );
+}
+
+export function PlankIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <circle cx="19" cy="10.5" r="1.7" />
+      <path d="M4.5 16.5L16 11.5v5h3.5" />
+      <path d="M3 19.5h18" />
+    </svg>
+  );
+}
+
+export function LungeIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <circle cx="12" cy="5" r="1.8" />
+      <path d="M12 7v5.5h4.5V19" />
+      <path d="M12 12.5L9 17.5H5.5" />
+      <path d="M3.5 19.5h17" />
+    </svg>
+  );
+}
+
+export function BurpeeIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <circle cx="12" cy="6.5" r="1.7" />
+      <path d="M8 4l4 4.5L16 4" />
+      <path d="M12 8.5v5" />
+      <path d="M9 17l3-3.5 3 3.5" />
+      <path d="M3.5 20h17" />
+    </svg>
+  );
+}
+
+export function CoreIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <circle cx="6.5" cy="9.5" r="1.7" />
+      <path d="M8 11.5l3.5 5 3.5-5 3.5 5" />
+      <path d="M9.5 12.5l4-1" />
+      <path d="M3 19.5h18" />
+    </svg>
+  );
+}
+
+export function RowIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M3 6.5h18" strokeWidth="2.1" />
+      <circle cx="6" cy="11.5" r="1.6" />
+      <path d="M8 13.5l11.5 4.5" />
+      <path d="M9.5 13.5L10 6.5" />
+      <path d="M13 15l.5-8.5" />
+      <path d="M16 19.5h5" />
+    </svg>
+  );
+}
+
+export function MuscleUpIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M3 13.5h18" strokeWidth="2.1" />
+      <path d="M7.5 13.5v2.5" />
+      <path d="M16.5 13.5v2.5" />
+      <path d="M12 19.5V5" />
+      <path d="M8.5 8.5L12 5l3.5 3.5" />
+      <path d="M9.5 11.5L12 9l2.5 2.5" />
+    </svg>
+  );
+}
+
+export function JumpRopeIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M6.5 13.5C6.5 4.5 17.5 4.5 17.5 13.5" />
+      <path d="M4 16.5l2.5-3" strokeWidth="2.2" />
+      <path d="M20 16.5l-2.5-3" strokeWidth="2.2" />
+      <path d="M8 18.5c2.5 1.5 5.5 1.5 8 0" />
+    </svg>
+  );
+}
+
+export function CardioIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M3 12h4l2.5-7 4 14 2.5-7h5" />
+    </svg>
+  );
+}
+
+export function KettlebellIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M8.5 10V7.5a3.5 3.5 0 0 1 7 0V10" />
+      <path d="M7 10.5h10l1.5 6.5a3 3 0 0 1-3 3.5h-7a3 3 0 0 1-3-3.5L7 10.5z" />
+      <circle cx="12" cy="15.5" r="1.4" />
+    </svg>
+  );
+}
+
+export function StretchIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <circle cx="12" cy="6" r="1.8" />
+      <path d="M12 8v6.5" />
+      <path d="M5.5 8.5C7.5 11 9.5 11.5 12 11.5s4.5-.5 6.5-3" />
+      <path d="M7.5 19.5L12 14.5l4.5 5" />
+    </svg>
+  );
+}
+
+export interface ExerciseIconOption {
+  kind: ExerciseIconKind;
+  label: string;
+  shortLabel: string;
+  keywords: readonly string[];
+}
+
+export const EXERCISE_ICON_OPTIONS: readonly ExerciseIconOption[] = [
+  { kind: 'pullup', label: 'Pull-up Bar', shortLabel: 'Pull-up', keywords: ['pull', 'chin'] },
+  { kind: 'hang', label: 'Dead Hang / Timer', shortLabel: 'Hang', keywords: ['hang', 'hold', 'wall sit', 'timer'] },
+  { kind: 'pushup', label: 'Push-up', shortLabel: 'Push-up', keywords: ['push'] },
+  { kind: 'dip', label: 'Dips', shortLabel: 'Dip', keywords: ['dip', 'tricep'] },
+  { kind: 'squat', label: 'Squat', shortLabel: 'Squat', keywords: ['squat', 'pistol', 'goblet'] },
+  { kind: 'plank', label: 'Plank', shortLabel: 'Plank', keywords: ['plank', 'bridge'] },
+  { kind: 'lunge', label: 'Lunge', shortLabel: 'Lunge', keywords: ['lunge', 'split', 'step'] },
+  { kind: 'burpee', label: 'Burpee / Jump', shortLabel: 'Burpee', keywords: ['burpee', 'box jump', 'plyo', 'tuck'] },
+  { kind: 'core', label: 'Core / Sit-up', shortLabel: 'Core', keywords: ['sit', 'crunch', 'core', 'ab', 'hollow', 'l-sit', 'leg raise', 'toes'] },
+  { kind: 'row', label: 'Inverted Row', shortLabel: 'Row', keywords: ['row', 'australian'] },
+  { kind: 'muscleup', label: 'Muscle-up', shortLabel: 'Muscle', keywords: ['muscle'] },
+  { kind: 'jumprope', label: 'Jump Rope', shortLabel: 'Rope', keywords: ['rope', 'skip', 'double under', 'jump'] },
+  { kind: 'cardio', label: 'Cardio / Run', shortLabel: 'Cardio', keywords: ['run', 'sprint', 'cardio', 'stair', 'bike', 'hiit'] },
+  { kind: 'kettlebell', label: 'Kettlebell', shortLabel: 'KB', keywords: ['kettle', 'swing', 'kb'] },
+  { kind: 'stretch', label: 'Stretch / Mobility', shortLabel: 'Stretch', keywords: ['stretch', 'mobility', 'yoga', 'shoulder', 'hip'] },
+  { kind: 'generic', label: 'Barbell / General', shortLabel: 'Bar', keywords: [] },
+];
+
+export function getExerciseIconLabel(kind: ExerciseIconKind): string {
+  return EXERCISE_ICON_OPTIONS.find((opt) => opt.kind === kind)?.label ?? 'Barbell / General';
+}
+
+export function suggestIconForExerciseName(
+  name: string,
+  unit: 'reps' | 'seconds',
+): ExerciseIconKind {
+  const lower = name.trim().toLowerCase();
+  if (lower) {
+    for (const opt of EXERCISE_ICON_OPTIONS) {
+      if (opt.keywords.some((kw) => lower.includes(kw))) {
+        return opt.kind;
+      }
+    }
+  }
+  return unit === 'seconds' ? 'hang' : 'generic';
+}
+
 export function ExerciseGlyph({
   kind,
   size = 15,
@@ -83,10 +260,40 @@ export function ExerciseGlyph({
   size?: number;
   className?: string;
 }) {
-  if (kind === 'pullup') return <PullUpIcon size={size} className={className} />;
-  if (kind === 'hang') return <StopwatchIcon size={size} className={className} />;
-  if (kind === 'pushup') return <PushUpIcon size={size} className={className} />;
-  return <RepBadgeIcon size={size} className={className} />;
+  switch (kind) {
+    case 'pullup':
+      return <PullUpIcon size={size} className={className} />;
+    case 'hang':
+      return <StopwatchIcon size={size} className={className} />;
+    case 'pushup':
+      return <PushUpIcon size={size} className={className} />;
+    case 'dip':
+      return <DipIcon size={size} className={className} />;
+    case 'squat':
+      return <SquatIcon size={size} className={className} />;
+    case 'plank':
+      return <PlankIcon size={size} className={className} />;
+    case 'lunge':
+      return <LungeIcon size={size} className={className} />;
+    case 'burpee':
+      return <BurpeeIcon size={size} className={className} />;
+    case 'core':
+      return <CoreIcon size={size} className={className} />;
+    case 'row':
+      return <RowIcon size={size} className={className} />;
+    case 'muscleup':
+      return <MuscleUpIcon size={size} className={className} />;
+    case 'jumprope':
+      return <JumpRopeIcon size={size} className={className} />;
+    case 'cardio':
+      return <CardioIcon size={size} className={className} />;
+    case 'kettlebell':
+      return <KettlebellIcon size={size} className={className} />;
+    case 'stretch':
+      return <StretchIcon size={size} className={className} />;
+    default:
+      return <RepBadgeIcon size={size} className={className} />;
+  }
 }
 
 export function SunAmIcon({ size = 16, ...props }: IconProps) {
@@ -341,6 +548,31 @@ export function BellIcon({ size = 15, ...props }: IconProps) {
     <svg {...base(size)} {...props}>
       <path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 2h16l-2-2z" />
       <path d="M10 20a2 2 0 0 0 4 0" />
+    </svg>
+  );
+}
+
+export function PencilIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M15.5 4.5l4 4L8 20H4v-4L15.5 4.5z" />
+      <path d="M13 7l4 4" />
+    </svg>
+  );
+}
+
+export function ChevronUpIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M6 14.5l6-6 6 6" />
+    </svg>
+  );
+}
+
+export function ChevronDownIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M6 9.5l6 6 6-6" />
     </svg>
   );
 }

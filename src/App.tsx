@@ -4,6 +4,7 @@ import type {
   AppView,
   ClubSettings,
   DayLog,
+  ExerciseIconKind,
   ExerciseUnit,
   SessionPeriod,
 } from './types';
@@ -25,13 +26,16 @@ import {
   updateProfile,
 } from './lib/api';
 import {
+  DEFAULT_REQUIRED_EXERCISES,
   computeMemberStats,
   computeTeamTotals,
   createEmptyDayLog,
   getActiveExercises,
   getDayLog,
+  getSlotStatus,
   getUserExerciseTarget,
   isSessionComplete,
+  selectExercisesToCompleteSlot,
   sortLeaderboard,
 } from './lib/stats';
 import {
@@ -325,19 +329,26 @@ export function App() {
       const ex = state.exercises.find((e) => e.id === exerciseId);
       if (!ex) return;
       const activeExercises = getActiveExercises(state.exercises);
+      const requiredPerSession =
+        state.settings.requiredExercisesPerSession ?? DEFAULT_REQUIRED_EXERCISES;
       const { target } = getUserExerciseTarget(state.currentUser, ex, selectedDate);
       const prevDay = getDayLog(state.logs, state.currentUser.id, selectedDate);
       const wasChecked = Boolean(prevDay[period].exercises[exerciseId]?.completed);
 
       let completedSlotNow = false;
       let completedSweepNow = false;
+      let bonusLoggedText: string | null = null;
 
       persistOwnDayLog(selectedDate, (currentDay) => {
-        const wasSlotDone = isSessionComplete(currentDay[period], activeExercises);
+        const wasSlotDone = isSessionComplete(
+          currentDay[period],
+          activeExercises,
+          requiredPerSession,
+        );
         const wasFullDay =
-          isSessionComplete(currentDay.am, activeExercises) &&
-          isSessionComplete(currentDay.pm, activeExercises) &&
-          isSessionComplete(currentDay.night, activeExercises);
+          isSessionComplete(currentDay.am, activeExercises, requiredPerSession) &&
+          isSessionComplete(currentDay.pm, activeExercises, requiredPerSession) &&
+          isSessionComplete(currentDay.night, activeExercises, requiredPerSession);
 
         const nextExercises = { ...currentDay[period].exercises };
         if (nextExercises[exerciseId]?.completed) {
@@ -353,14 +364,18 @@ export function App() {
           ...currentDay,
           [period]: { ...currentDay[period], exercises: nextExercises },
         };
-        const isSlotDone = isSessionComplete(nextDay[period], activeExercises);
+        const nextStatus = getSlotStatus(nextDay[period], activeExercises, requiredPerSession);
+        const isSlotDone = nextStatus.done;
         const isFullDay =
-          isSessionComplete(nextDay.am, activeExercises) &&
-          isSessionComplete(nextDay.pm, activeExercises) &&
-          isSessionComplete(nextDay.night, activeExercises);
+          isSessionComplete(nextDay.am, activeExercises, requiredPerSession) &&
+          isSessionComplete(nextDay.pm, activeExercises, requiredPerSession) &&
+          isSessionComplete(nextDay.night, activeExercises, requiredPerSession);
 
         completedSlotNow = !wasSlotDone && isSlotDone;
         completedSweepNow = !wasFullDay && isFullDay;
+        if (wasSlotDone && isSlotDone && !wasChecked && nextStatus.bonusCount > 0) {
+          bonusLoggedText = `Bonus! ${ex.name} logged (${nextStatus.completedCount}/${nextStatus.requiredCount})`;
+        }
         return nextDay;
       });
 
@@ -370,11 +385,11 @@ export function App() {
       } else if (completedSlotNow) {
         triggerHaptic('success');
         showToast(`${SLOT_LABEL[period]} complete!`, period);
+      } else if (bonusLoggedText) {
+        triggerHaptic('tap');
+        showToast(bonusLoggedText, 'emerald');
       } else {
         triggerHaptic('tap');
-        if (!wasChecked) {
-          // Subtle tactile confirmation without noisy toasts on individual reps
-        }
       }
     },
     [state, selectedDate, persistOwnDayLog, showToast],
@@ -384,17 +399,24 @@ export function App() {
     (dateKey: string, period: SessionPeriod) => {
       if (!state?.currentUser) return;
       const activeExercises = getActiveExercises(state.exercises);
+      const requiredPerSession =
+        state.settings.requiredExercisesPerSession ?? DEFAULT_REQUIRED_EXERCISES;
       const me = state.currentUser;
 
       let markedDone = false;
       let sweptDay = false;
+      let doneSummary = '';
 
       persistOwnDayLog(dateKey, (currentDay) => {
-        const alreadyDone = isSessionComplete(currentDay[period], activeExercises);
+        const alreadyDone = isSessionComplete(
+          currentDay[period],
+          activeExercises,
+          requiredPerSession,
+        );
         const wasFullDay =
-          isSessionComplete(currentDay.am, activeExercises) &&
-          isSessionComplete(currentDay.pm, activeExercises) &&
-          isSessionComplete(currentDay.night, activeExercises);
+          isSessionComplete(currentDay.am, activeExercises, requiredPerSession) &&
+          isSessionComplete(currentDay.pm, activeExercises, requiredPerSession) &&
+          isSessionComplete(currentDay.night, activeExercises, requiredPerSession);
 
         if (alreadyDone) {
           const remaining = { ...currentDay[period].exercises };
@@ -403,10 +425,15 @@ export function App() {
           }
           return { ...currentDay, [period]: { exercises: remaining } };
         }
-        markedDone = true;
+        const toCheck = selectExercisesToCompleteSlot(
+          currentDay[period],
+          activeExercises,
+          requiredPerSession,
+        );
+        markedDone = toCheck.length > 0;
         const nowIso = new Date().toISOString();
         const nextExercises = { ...currentDay[period].exercises };
-        for (const ex of activeExercises) {
+        for (const ex of toCheck) {
           const prev = nextExercises[ex.id];
           const { target } = getUserExerciseTarget(me, ex, dateKey);
           nextExercises[ex.id] = {
@@ -419,10 +446,15 @@ export function App() {
           ...currentDay,
           [period]: { exercises: nextExercises, completedAt: nowIso },
         };
+        const nextStatus = getSlotStatus(nextDay[period], activeExercises, requiredPerSession);
+        doneSummary =
+          activeExercises.length > nextStatus.requiredCount
+            ? ` (${nextStatus.completedCount}/${nextStatus.requiredCount})`
+            : '';
         const isFullDay =
-          isSessionComplete(nextDay.am, activeExercises) &&
-          isSessionComplete(nextDay.pm, activeExercises) &&
-          isSessionComplete(nextDay.night, activeExercises);
+          isSessionComplete(nextDay.am, activeExercises, requiredPerSession) &&
+          isSessionComplete(nextDay.pm, activeExercises, requiredPerSession) &&
+          isSessionComplete(nextDay.night, activeExercises, requiredPerSession);
         sweptDay = !wasFullDay && isFullDay;
         return nextDay;
       });
@@ -432,7 +464,7 @@ export function App() {
         showToast('3/3 Daily Sweep! All sessions locked in.', 'emerald');
       } else if (markedDone) {
         triggerHaptic('success');
-        showToast(`${SLOT_LABEL[period]} complete!`, period);
+        showToast(`${SLOT_LABEL[period]} complete${doneSummary}!`, period);
       } else {
         triggerHaptic('tap');
       }
@@ -636,6 +668,7 @@ export function App() {
       unit: ExerciseUnit;
       defaultBaseline: number;
       weeklyIncrement: number;
+      icon?: ExerciseIconKind;
     }) => {
       const board = await createExercise(input);
       setState(board);
@@ -649,8 +682,11 @@ export function App() {
       exerciseId: string,
       patch: {
         name?: string;
+        unit?: ExerciseUnit;
         defaultBaseline?: number;
         weeklyIncrement?: number;
+        icon?: ExerciseIconKind;
+        sortOrder?: number;
         active?: boolean;
       },
     ) => {
@@ -778,6 +814,7 @@ export function App() {
       <Header
         clubName={state.clubName}
         exercises={state.exercises}
+        requiredExercisesPerSession={state.settings.requiredExercisesPerSession}
         todayKey={todayKey}
         activeView={activeView}
         onChangeView={handleChangeView}
@@ -802,6 +839,7 @@ export function App() {
                     clubName={state.clubName}
                     currentUser={currentUser}
                     exercises={state.exercises}
+                    requiredExercisesPerSession={state.settings.requiredExercisesPerSession}
                     todayKey={todayKey}
                     preferredPeriod={preferredPeriod}
                     onStartStopwatch={handleStartWelcomeStopwatch}
@@ -817,6 +855,7 @@ export function App() {
                   currentUser={currentUser}
                   currentStats={currentStats}
                   exercises={state.exercises}
+                  requiredExercisesPerSession={state.settings.requiredExercisesPerSession}
                   selectedDate={selectedDate}
                   todayKey={todayKey}
                   dayLog={ownDayLog}
