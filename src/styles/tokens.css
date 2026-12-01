@@ -1,0 +1,131 @@
+:root {
+  /* Architectural alabaster & Swiss timing-sheet neutrals */
+  --bg-page: #f6f5f0;
+  --bg-surface: #ffffff;
+  --bg-subtle: #efede7;
+  --bg-weekend: #f2f0ea;
+  --bg-hover: #f7f6f1;
+
+  --border-hairline: #dddad2;
+  --border-strong: #c4c0b5;
+
+  --ink-primary: #18191b;
+  --ink-secondary: #4e525c;
+  --ink-muted: #656a75;
+
+  /* Committed athletic split-session palette (all >= 4.5:1 AA verified) */
+  --am-solid: #1d5ce0;
+  --am-solid-hover: #174bbd;
+  --am-soft: #ebf2ff;
+  --am-border: #bfd4ff;
+  --am-ink: #1648b2;
+
+  --pm-solid: #c43e16;
+  --pm-solid-hover: #a83310;
+  --pm-soft: #fff0eb;
+  --pm-border: #f8c6b6;
+  --pm-ink: #9e300f;
+
+  --emerald-solid: #147d55;
+  --emerald-solid-hover: #0f6644;
+  --emerald-soft: #e7f6ef;
+  --emerald-border: #addbc6;
+  --emerald-ink: #0f6242;
+
+  --danger-solid: #be123c;
+  --danger-soft: #fff1f2;
+
+  /* Typography */
+  --font-ui: 'Barlow', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: 'Barlow Condensed', 'Barlow', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Radii & elevation */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --shadow-panel: 0 1px 2px rgba(24, 25, 27, 0.04), 0 4px 12px rgba(24, 25, 27, 0.03);
+  --shadow-focus: 0 0 0 2px #ffffff, 0 0 0 4px #1d5ce0;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 150ms;
+  --dur-base: 210ms;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg-page);
+  color: var(--ink-primary);
+  font-family: var(--font-ui);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  caret-color: var(--am-solid);
+}
+
+::selection {
+  background-color: var(--am-soft);
+  color: var(--am-ink);
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+/* Crisp custom scrollbars matching alabaster palette */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

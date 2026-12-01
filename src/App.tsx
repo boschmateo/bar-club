@@ -1,0 +1,454 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type {
+  AppState,
+  AppView,
+  ClubSettings,
+  DayLog,
+  ExerciseKey,
+  SessionPeriod,
+} from './types';
+import { getTodayKey, parseDateKey } from './lib/dates';
+import {
+  adminDeleteUser,
+  adminResetPassword,
+  exportBoardData,
+  fetchBoard,
+  loginAccount,
+  logoutAccount,
+  registerAccount,
+  saveDayLog,
+  updateClubSettings,
+  updateProfile,
+} from './lib/api';
+import {
+  computeMemberStats,
+  computeTeamTotals,
+  createEmptyDayLog,
+  getDayLog,
+  isSessionComplete,
+  sortLeaderboard,
+} from './lib/stats';
+import { Header } from './components/Header';
+import { AuthPanel } from './components/AuthPanel';
+import { SessionConsole } from './components/SessionConsole';
+import { MonthlyCalendar } from './components/MonthlyCalendar';
+import { SideRail } from './components/SideRail';
+import { WallMatrix } from './components/WallMatrix';
+import { LeaderboardView } from './components/LeaderboardView';
+import { AccountSettingsView } from './components/AccountSettingsView';
+
+export function App() {
+  const todayKey = useMemo(() => getTodayKey(), []);
+  const todayDate = useMemo(() => parseDateKey(todayKey), [todayKey]);
+
+  const [state, setState] = useState<AppState | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [activeView, setActiveView] = useState<AppView>('board');
+  const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
+  const [selectedDate, setSelectedDate] = useState<string>(todayKey);
+  const [calendarScope, setCalendarScope] = useState<'member' | 'office'>('member');
+  const [showAuthCard, setShowAuthCard] = useState(false);
+  const [viewMonth, setViewMonth] = useState<{ year: number; monthIndex: number }>({
+    year: todayDate.getFullYear(),
+    monthIndex: todayDate.getMonth(),
+  });
+
+  const hydrate = useCallback(async () => {
+    try {
+      const board = await fetchBoard();
+      setState(board);
+      setLoadError(null);
+      setSyncStatus('saved');
+      setFocusedMemberId((prev) => {
+        if (prev && board.members.some((m) => m.id === prev)) return prev;
+        return board.currentUser?.id ?? board.members[0]?.id ?? null;
+      });
+    } catch (err) {
+      setSyncStatus('error');
+      setLoadError(err instanceof Error ? err.message : 'Unable to reach Bar Club API.');
+    }
+  }, []);
+
+  useEffect(() => {
+    void hydrate();
+  }, [hydrate]);
+
+  useEffect(() => {
+    const onFocus = () => void hydrate();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [hydrate]);
+
+  const handleSelectDate = useCallback((dateKey: string) => {
+    setSelectedDate(dateKey);
+    const parsed = parseDateKey(dateKey);
+    setViewMonth({ year: parsed.getFullYear(), monthIndex: parsed.getMonth() });
+  }, []);
+
+  const handleChangeMonth = useCallback((delta: number) => {
+    setViewMonth((prev) => {
+      const d = new Date(prev.year, prev.monthIndex + delta, 1, 12, 0, 0, 0);
+      return { year: d.getFullYear(), monthIndex: d.getMonth() };
+    });
+  }, []);
+
+  const handleJumpToday = useCallback(() => {
+    setSelectedDate(todayKey);
+    const d = parseDateKey(todayKey);
+    setViewMonth({ year: d.getFullYear(), monthIndex: d.getMonth() });
+  }, [todayKey]);
+
+  const persistOwnDayLog = useCallback(
+    (dateKey: string, computeNext: (current: DayLog) => DayLog) => {
+      if (!state?.currentUser || dateKey > todayKey) return;
+      const myId = state.currentUser.id;
+      const prevDay = getDayLog(state.logs, myId, dateKey);
+      const nextDay = computeNext(prevDay);
+
+      // Optimistic update
+      setState((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          logs: {
+            ...prev.logs,
+            [myId]: {
+              ...(prev.logs[myId] ?? {}),
+              [dateKey]: nextDay,
+            },
+          },
+        };
+      });
+
+      setSyncStatus('saving');
+      void saveDayLog(dateKey, nextDay)
+        .then((res) => {
+          setSyncStatus('saved');
+          setState((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              logs: {
+                ...prev.logs,
+                [myId]: {
+                  ...(prev.logs[myId] ?? {}),
+                  [dateKey]: res.dayLog,
+                },
+              },
+            };
+          });
+        })
+        .catch(() => {
+          setSyncStatus('error');
+          void hydrate();
+        });
+    },
+    [state, todayKey, hydrate],
+  );
+
+  const handleToggleExercise = useCallback(
+    (period: SessionPeriod, exercise: ExerciseKey) => {
+      persistOwnDayLog(selectedDate, (currentDay) => {
+        const currentSession = currentDay[period];
+        const nextSession = {
+          ...currentSession,
+          [exercise]: !currentSession[exercise],
+        };
+        if (isSessionComplete(nextSession)) {
+          nextSession.completedAt = new Date().toISOString();
+        } else {
+          delete nextSession.completedAt;
+        }
+        return { ...currentDay, [period]: nextSession };
+      });
+    },
+    [selectedDate, persistOwnDayLog],
+  );
+
+  const handleToggleWholeSession = useCallback(
+    (dateKey: string, period: SessionPeriod) => {
+      persistOwnDayLog(dateKey, (currentDay) => {
+        const done = isSessionComplete(currentDay[period]);
+        return {
+          ...currentDay,
+          [period]: done
+            ? { pullUps: false, hang: false, pushUps: false }
+            : {
+                pullUps: true,
+                hang: true,
+                pushUps: true,
+                completedAt: new Date().toISOString(),
+              },
+        };
+      });
+    },
+    [persistOwnDayLog],
+  );
+
+  const handleLogHangFromTimer = useCallback(
+    (period: SessionPeriod) => {
+      persistOwnDayLog(selectedDate, (currentDay) => {
+        const nextSession = { ...currentDay[period], hang: true };
+        if (isSessionComplete(nextSession)) {
+          nextSession.completedAt = new Date().toISOString();
+        }
+        return { ...currentDay, [period]: nextSession };
+      });
+    },
+    [selectedDate, persistOwnDayLog],
+  );
+
+  const handleLogin = useCallback(async (username: string, password: string) => {
+    const board = await loginAccount({ username, password });
+    setState(board);
+    setFocusedMemberId(board.currentUser?.id ?? board.members[0]?.id ?? null);
+    setCalendarScope('member');
+    setShowAuthCard(false);
+    setSyncStatus('saved');
+  }, []);
+
+  const handleRegister = useCallback(
+    async (input: {
+      username: string;
+      password: string;
+      name: string;
+      role: string;
+      color: string;
+      inviteCode?: string;
+    }) => {
+      const board = await registerAccount(input);
+      setState(board);
+      setFocusedMemberId(board.currentUser?.id ?? null);
+      setCalendarScope('member');
+      setShowAuthCard(false);
+      setSyncStatus('saved');
+    },
+    [],
+  );
+
+  const handleLogout = useCallback(async () => {
+    const board = await logoutAccount();
+    setState(board);
+    setShowAuthCard(false);
+    setSyncStatus('saved');
+  }, []);
+
+  const handleUpdateProfile = useCallback(
+    async (patch: {
+      name?: string;
+      role?: string;
+      color?: string;
+      currentPassword?: string;
+      newPassword?: string;
+    }) => {
+      const board = await updateProfile(patch);
+      setState(board);
+      setSyncStatus('saved');
+    },
+    [],
+  );
+
+  const handleUpdateSettings = useCallback(
+    async (patch: Partial<ClubSettings> & { clubName?: string }) => {
+      const board = await updateClubSettings(patch);
+      setState(board);
+      setSyncStatus('saved');
+    },
+    [],
+  );
+
+  const handleAdminDeleteUser = useCallback(async (userId: string) => {
+    const board = await adminDeleteUser(userId);
+    setState(board);
+    setSyncStatus('saved');
+  }, []);
+
+  const rankedStats = useMemo(() => {
+    if (!state) return [];
+    const list = state.members.map((member) =>
+      computeMemberStats(member, state.logs, todayKey, state.settings, 'month'),
+    );
+    return sortLeaderboard(list);
+  }, [state, todayKey]);
+
+  const allTimeTotals = useMemo(() => {
+    if (!state) return null;
+    return computeTeamTotals(state, todayKey, 'all');
+  }, [state, todayKey]);
+
+  if (!state || !allTimeTotals) {
+    return (
+      <div className="app-shell">
+        <div className="loading-shell" role="status" aria-label="Loading Bar Club">
+          {loadError ? (
+            <div className="panel" style={{ padding: 24 }}>
+              <h1>Could not connect to Bar Club server</h1>
+              <p className="panel-sub">{loadError}</p>
+              <div style={{ marginTop: 12 }}>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => void hydrate()}>
+                  Retry
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="skeleton-bar" />
+              <div className="skeleton-grid">
+                <div className="skeleton-block" />
+                <div className="skeleton-block" />
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const currentUser = state.currentUser;
+  const currentStats = currentUser
+    ? (rankedStats.find((s) => s.member.id === currentUser.id) ?? null)
+    : null;
+  const focusedMember =
+    state.members.find((m) => m.id === focusedMemberId) ?? currentUser ?? state.members[0] ?? null;
+  const ownDayLog = currentUser
+    ? getDayLog(state.logs, currentUser.id, selectedDate)
+    : createEmptyDayLog();
+
+  const needsFirstSetup = state.members.length === 0;
+
+  return (
+    <div className="app-shell">
+      <Header
+        clubName={state.clubName}
+        targets={state.settings.targets}
+        activeView={activeView}
+        onChangeView={(view) => {
+          setActiveView(view);
+          setShowAuthCard(false);
+        }}
+        currentUser={currentUser}
+        syncStatus={syncStatus}
+        onRefreshSync={() => void hydrate()}
+        onOpenAuth={() => {
+          setActiveView('board');
+          setShowAuthCard(true);
+        }}
+        onLogout={() => void handleLogout()}
+      />
+
+      <main className="main-container">
+        {(needsFirstSetup || showAuthCard) && !currentUser && activeView !== 'account' && (
+          <div style={{ marginBottom: 20 }}>
+            <AuthPanel
+              isFirstSetup={needsFirstSetup}
+              requiresInviteCode={Boolean(state.settings.hasInviteCode)}
+              onLogin={handleLogin}
+              onRegister={handleRegister}
+              onCancel={needsFirstSetup ? undefined : () => setShowAuthCard(false)}
+            />
+          </div>
+        )}
+
+        {activeView === 'board' && !needsFirstSetup && (
+          <div className="board-grid">
+            <div className="board-primary">
+              <SessionConsole
+                currentUser={currentUser}
+                currentStats={currentStats}
+                selectedDate={selectedDate}
+                todayKey={todayKey}
+                dayLog={ownDayLog}
+                targets={state.settings.targets}
+                onSelectDate={handleSelectDate}
+                onToggleExercise={handleToggleExercise}
+                onToggleWholeSession={(period) => handleToggleWholeSession(selectedDate, period)}
+                onLogHangFromTimer={handleLogHangFromTimer}
+                onOpenAuth={() => setShowAuthCard(true)}
+              />
+
+              <MonthlyCalendar
+                state={state}
+                year={viewMonth.year}
+                monthIndex={viewMonth.monthIndex}
+                todayKey={todayKey}
+                selectedDate={selectedDate}
+                calendarScope={calendarScope}
+                focusedMember={focusedMember}
+                onChangeMonth={handleChangeMonth}
+                onJumpToday={handleJumpToday}
+                onChangeScope={setCalendarScope}
+                onSelectDate={handleSelectDate}
+                onFocusMember={(memberId) => {
+                  setFocusedMemberId(memberId);
+                  setCalendarScope('member');
+                }}
+              />
+            </div>
+
+            <SideRail
+              state={state}
+              rankedStats={rankedStats}
+              teamTotals={allTimeTotals}
+              selectedDate={selectedDate}
+              todayKey={todayKey}
+              activeMemberId={currentUser?.id ?? ''}
+              onSelectMember={(memberId) => {
+                setFocusedMemberId(memberId);
+                setCalendarScope('member');
+              }}
+              onOpenLeaderboard={() => setActiveView('leaderboard')}
+            />
+          </div>
+        )}
+
+        {activeView === 'matrix' && (
+          <WallMatrix
+            state={state}
+            rankedStats={rankedStats}
+            todayKey={todayKey}
+            currentUserId={currentUser?.id ?? null}
+            onToggleOwnSession={handleToggleWholeSession}
+            onInspectMemberOnBoard={(dateKey, memberId) => {
+              setFocusedMemberId(memberId);
+              handleSelectDate(dateKey);
+              setCalendarScope('member');
+              setActiveView('board');
+            }}
+          />
+        )}
+
+        {activeView === 'leaderboard' && (
+          <LeaderboardView
+            state={state}
+            todayKey={todayKey}
+            activeMemberId={currentUser?.id ?? ''}
+            onSelectMember={(memberId) => {
+              setFocusedMemberId(memberId);
+              setCalendarScope('member');
+              setActiveView('board');
+            }}
+          />
+        )}
+
+        {activeView === 'account' && (
+          <AccountSettingsView
+            state={state}
+            onLogin={handleLogin}
+            onRegister={handleRegister}
+            onLogout={handleLogout}
+            onUpdateProfile={handleUpdateProfile}
+            onUpdateSettings={handleUpdateSettings}
+            onAdminResetPassword={async (userId, pw) => {
+              await adminResetPassword(userId, pw);
+            }}
+            onAdminDeleteUser={handleAdminDeleteUser}
+            onExportJson={exportBoardData}
+          />
+        )}
+      </main>
+    </div>
+  );
+}
+
+export default App;

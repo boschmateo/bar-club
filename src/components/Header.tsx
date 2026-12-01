@@ -1,0 +1,132 @@
+import type { AppView, Member, RoutineTargets } from '../types';
+import { getInitials } from '../lib/stats';
+import {
+  BarLogoIcon,
+  CalendarIcon,
+  MatrixIcon,
+  RefreshIcon,
+  TrophyIcon,
+  UsersIcon,
+} from './Icons';
+
+interface HeaderProps {
+  clubName: string;
+  targets: RoutineTargets;
+  activeView: AppView;
+  onChangeView: (view: AppView) => void;
+  currentUser: Member | null;
+  syncStatus: 'idle' | 'saving' | 'saved' | 'error';
+  onRefreshSync: () => void;
+  onOpenAuth: () => void;
+  onLogout: () => void;
+}
+
+const NAV_ITEMS: Array<{ id: AppView; label: string; Icon: typeof CalendarIcon }> = [
+  { id: 'board', label: 'Board', Icon: CalendarIcon },
+  { id: 'matrix', label: 'Wall Matrix', Icon: MatrixIcon },
+  { id: 'leaderboard', label: 'Leaderboard', Icon: TrophyIcon },
+  { id: 'account', label: 'Account & Club', Icon: UsersIcon },
+];
+
+export function Header({
+  clubName,
+  targets,
+  activeView,
+  onChangeView,
+  currentUser,
+  syncStatus,
+  onRefreshSync,
+  onOpenAuth,
+  onLogout,
+}: HeaderProps) {
+  const syncLabel =
+    syncStatus === 'saving'
+      ? 'Saving…'
+      : syncStatus === 'error'
+        ? 'Sync error'
+        : 'SQLite live';
+
+  return (
+    <header className="topbar">
+      <div className="topbar-inner">
+        <div className="brand-group">
+          <button
+            type="button"
+            className="brand-btn"
+            onClick={() => onChangeView('board')}
+            aria-label={`${clubName} home`}
+          >
+            <span className="brand-mark">
+              <BarLogoIcon size={19} />
+            </span>
+            <span className="brand-copy">
+              <span className="brand-name">{clubName}</span>
+              <span className="brand-formula">
+                {targets.pullUps} pull-ups · {targets.hangSeconds}s hang · {targets.pushUps} push-ups
+              </span>
+            </span>
+          </button>
+        </div>
+
+        <nav className="topnav" aria-label="Primary views">
+          {NAV_ITEMS.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={`nav-tab ${activeView === id ? 'is-active' : ''}`}
+              onClick={() => onChangeView(id)}
+              aria-current={activeView === id ? 'page' : undefined}
+            >
+              <Icon size={15} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="topbar-right">
+          <button
+            type="button"
+            className={`sync-pill is-${syncStatus}`}
+            onClick={onRefreshSync}
+            title="Reload latest board state from SQLite"
+          >
+            <span className="sync-dot" />
+            <span>{syncLabel}</span>
+            <RefreshIcon size={12} />
+          </button>
+
+          {currentUser ? (
+            <div className="user-pill">
+              <button
+                type="button"
+                className="user-pill-btn"
+                onClick={() => onChangeView('account')}
+                title={`Signed in as @${currentUser.username}`}
+              >
+                <span
+                  className="avatar-dot avatar-xs"
+                  style={{ backgroundColor: currentUser.color }}
+                  aria-hidden="true"
+                >
+                  {getInitials(currentUser.name)}
+                </span>
+                <span className="user-pill-name">{currentUser.name}</span>
+              </button>
+              <button
+                type="button"
+                className="user-signout-btn"
+                onClick={onLogout}
+              >
+                Sign out
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="btn btn-primary btn-sm" onClick={onOpenAuth}>
+              Sign In
+            </button>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}

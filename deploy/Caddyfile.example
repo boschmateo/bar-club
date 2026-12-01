@@ -1,0 +1,6 @@
+# Drop into /etc/caddy/Caddyfile on your Hetzner VPS for automatic HTTPS.
+# Replace bar.yourdomain.com with your DNS A record pointing to 2.29.16.182.
+
+bar.yourdomain.com {
+    reverse_proxy 127.0.0.1:3000
+}

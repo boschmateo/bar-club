@@ -1,0 +1,15 @@
+services:
+  bar-club:
+    build: .
+    container_name: bar-club
+    restart: unless-stopped
+    ports:
+      - "${BAR_CLUB_BIND:-127.0.0.1:3000}:3000"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      BAR_CLUB_DB_PATH: /app/data/bar-club.sqlite
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+    volumes:
+      - ./data:/app/data
