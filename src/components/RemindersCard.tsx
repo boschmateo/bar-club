@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { PushSubscriptionSummary, ReminderPreferences } from '../types';
+import type {
+  PushSubscriptionSummary,
+  ReminderPreferences,
+  SessionPeriod,
+  SessionWindows,
+} from '../types';
 import {
   ApiError,
   fetchPushStatus,
@@ -9,14 +14,41 @@ import {
   updateReminderPreferences,
 } from '../lib/api';
 import {
+  DEFAULT_CLUB_TIMEZONE,
+  SLOT_DISPLAY_NAMES,
+  formatWindowRange,
+  getReminderTimeRelation,
+  resolveSessionWindows,
+} from '../lib/dates';
+import {
   detectPushEnvironment,
   getActiveBrowserSubscription,
   registerAndSubscribePush,
   unsubscribeBrowserPush,
 } from '../lib/push';
-import { BellIcon, CheckIcon, ShareIosIcon } from './Icons';
+import { BellIcon, CheckIcon, ClockIcon, ShareIosIcon } from './Icons';
 
-export function RemindersCard() {
+interface RemindersCardProps {
+  sessionWindows?: SessionWindows;
+  clubTimezone?: string;
+}
+
+const REMINDER_SLOTS: ReadonlyArray<{
+  slot: SessionPeriod;
+  badge: string;
+  enabledKey: 'amEnabled' | 'pmEnabled' | 'nightEnabled';
+  timeKey: 'amTime' | 'pmTime' | 'nightTime';
+}> = [
+  { slot: 'am', badge: 'Morning · AM', enabledKey: 'amEnabled', timeKey: 'amTime' },
+  { slot: 'pm', badge: 'Afternoon · PM', enabledKey: 'pmEnabled', timeKey: 'pmTime' },
+  { slot: 'night', badge: 'Night', enabledKey: 'nightEnabled', timeKey: 'nightTime' },
+];
+
+export function RemindersCard({
+  sessionWindows,
+  clubTimezone = DEFAULT_CLUB_TIMEZONE,
+}: RemindersCardProps) {
+  const windows = resolveSessionWindows(sessionWindows);
   const [env, setEnv] = useState(() => detectPushEnvironment());
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -243,59 +275,56 @@ export function RemindersCard() {
         {prefs && (
           <form className="reminder-schedule-form" onSubmit={handleSavePrefs}>
             <div className="reminder-slot-grid">
-              <div className="reminder-slot-row">
-                <label className="inline-check">
-                  <input
-                    type="checkbox"
-                    checked={prefs.amEnabled}
-                    onChange={(e) => setPrefs({ ...prefs, amEnabled: e.target.checked })}
-                  />
-                  <span className="period-badge is-am">Morning · AM</span>
-                </label>
-                <input
-                  type="time"
-                  className="text-input time-input"
-                  value={prefs.amTime}
-                  disabled={!prefs.amEnabled}
-                  onChange={(e) => setPrefs({ ...prefs, amTime: e.target.value })}
-                />
-              </div>
+              {REMINDER_SLOTS.map(({ slot, badge, enabledKey, timeKey }) => {
+                const enabled = prefs[enabledKey];
+                const time = prefs[timeKey];
+                const win = windows[slot];
+                const relation = enabled ? getReminderTimeRelation(time, win) : 'inside';
+                const isOutside = relation === 'before' || relation === 'after';
 
-              <div className="reminder-slot-row">
-                <label className="inline-check">
-                  <input
-                    type="checkbox"
-                    checked={prefs.pmEnabled}
-                    onChange={(e) => setPrefs({ ...prefs, pmEnabled: e.target.checked })}
-                  />
-                  <span className="period-badge is-pm">Afternoon · PM</span>
-                </label>
-                <input
-                  type="time"
-                  className="text-input time-input"
-                  value={prefs.pmTime}
-                  disabled={!prefs.pmEnabled}
-                  onChange={(e) => setPrefs({ ...prefs, pmTime: e.target.value })}
-                />
-              </div>
-
-              <div className="reminder-slot-row">
-                <label className="inline-check">
-                  <input
-                    type="checkbox"
-                    checked={prefs.nightEnabled}
-                    onChange={(e) => setPrefs({ ...prefs, nightEnabled: e.target.checked })}
-                  />
-                  <span className="period-badge is-night">Night</span>
-                </label>
-                <input
-                  type="time"
-                  className="text-input time-input"
-                  value={prefs.nightTime}
-                  disabled={!prefs.nightEnabled}
-                  onChange={(e) => setPrefs({ ...prefs, nightTime: e.target.value })}
-                />
-              </div>
+                return (
+                  <div
+                    key={slot}
+                    className={`reminder-slot-card ${isOutside ? 'has-warning' : ''}`}
+                  >
+                    <div className="reminder-slot-row">
+                      <div className="reminder-slot-left">
+                        <label className="inline-check">
+                          <input
+                            type="checkbox"
+                            checked={enabled}
+                            onChange={(e) =>
+                              setPrefs({ ...prefs, [enabledKey]: e.target.checked })
+                            }
+                          />
+                          <span className={`period-badge is-${slot}`}>{badge}</span>
+                        </label>
+                        <span
+                          className="reminder-window-tag"
+                          title={`Club open window (${clubTimezone})`}
+                        >
+                          <ClockIcon size={11} />
+                          <span>{formatWindowRange(win)}</span>
+                        </span>
+                      </div>
+                      <input
+                        type="time"
+                        className="text-input time-input"
+                        value={time}
+                        disabled={!enabled}
+                        onChange={(e) => setPrefs({ ...prefs, [timeKey]: e.target.value })}
+                      />
+                    </div>
+                    {isOutside && (
+                      <p className="reminder-window-warning" role="status">
+                        {relation === 'before'
+                          ? `Heads up: ${time} is before ${SLOT_DISPLAY_NAMES[slot]} opens (${formatWindowRange(win)}).`
+                          : `Heads up: ${time} is after ${SLOT_DISPLAY_NAMES[slot]} closes at ${win.end} — you won’t be able to log then.`}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             <div className="reminder-footer-row">
@@ -322,6 +351,11 @@ export function RemindersCard() {
                 )}
               </span>
             </div>
+            {prefs.timezone !== clubTimezone && (
+              <p className="field-help">
+                Note: club time-block deadlines are enforced in <strong>{clubTimezone}</strong>.
+              </p>
+            )}
 
             {feedback && (
               <p className={`feedback-msg is-${feedback.kind} inline-feedback`} role="status">

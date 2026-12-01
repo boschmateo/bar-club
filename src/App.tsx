@@ -6,10 +6,17 @@ import type {
   DayLog,
   ExerciseIconKind,
   ExerciseUnit,
+  SessionLog,
   SessionPeriod,
 } from './types';
-import { SESSION_PERIODS } from './types';
-import { getTodayKey, isEditableDate, parseDateKey } from './lib/dates';
+import {
+  DEFAULT_CLUB_TIMEZONE,
+  evaluateDayWindows,
+  formatSlotLockReason,
+  isSlotEditableNow,
+  parseDateKey,
+  resolveSessionWindows,
+} from './lib/dates';
 import { triggerHaptic } from './lib/audio';
 import {
   ApiError,
@@ -21,7 +28,7 @@ import {
   loginAccount,
   logoutAccount,
   registerAccount,
-  saveDayLog,
+  saveSlotLog,
   updateClubSettings,
   updateExercise,
   updateProfile,
@@ -42,7 +49,6 @@ import {
 } from './lib/stats';
 import {
   dismissWelcomeBanner,
-  getPreferredPeriodForHour,
   hasGuestDismissedOnboarding,
   hasUserLoggedAnyExercise,
   isWelcomeBannerPending,
@@ -68,16 +74,12 @@ import { WallMatrix } from './components/WallMatrix';
 import { LeaderboardView } from './components/LeaderboardView';
 import { AccountSettingsView } from './components/AccountSettingsView';
 
-function dayLogToChecks(dayLog: DayLog): Record<SessionPeriod, Record<string, boolean>> {
-  const out = {} as Record<SessionPeriod, Record<string, boolean>>;
-  for (const slot of SESSION_PERIODS) {
-    const checks: Record<string, boolean> = {};
-    for (const [exId, entry] of Object.entries(dayLog[slot].exercises)) {
-      if (entry?.completed) checks[exId] = true;
-    }
-    out[slot] = checks;
+function sessionLogToChecks(sessionLog: SessionLog): Record<string, boolean> {
+  const checks: Record<string, boolean> = {};
+  for (const [exId, entry] of Object.entries(sessionLog.exercises)) {
+    if (entry?.completed) checks[exId] = true;
   }
-  return out;
+  return checks;
 }
 
 const SLOT_LABEL: Record<SessionPeriod, string> = {
@@ -87,12 +89,26 @@ const SLOT_LABEL: Record<SessionPeriod, string> = {
 };
 
 export function App() {
-  const [todayKey, setTodayKey] = useState<string>(() => getTodayKey());
-  const todayDate = useMemo(() => parseDateKey(todayKey), [todayKey]);
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const [state, setState] = useState<AppState | null>(null);
   const stateRef = useRef<AppState | null>(null);
   stateRef.current = state;
+
+  const clubTimezone = state?.settings.clubTimezone ?? DEFAULT_CLUB_TIMEZONE;
+  const sessionWindows = useMemo(
+    () => resolveSessionWindows(state?.settings.sessionWindows),
+    [state?.settings.sessionWindows],
+  );
+  const daySchedule = useMemo(
+    () => evaluateDayWindows(new Date(nowMs + clockOffsetMs), sessionWindows, clubTimezone),
+    [nowMs, clockOffsetMs, sessionWindows, clubTimezone],
+  );
+  const todayKey = daySchedule.todayKey;
+  const todayDate = useMemo(() => parseDateKey(todayKey), [todayKey]);
+  const prevTodayKeyRef = useRef<string>(todayKey);
+
   const authGenRef = useRef(0);
   const hydrateSeqRef = useRef(0);
   const lastHydrateOkRef = useRef(0);
@@ -120,6 +136,16 @@ export function App() {
     year: todayDate.getFullYear(),
     monthIndex: todayDate.getMonth(),
   });
+
+  const syncServerClock = useCallback((board: AppState) => {
+    if (board.serverNow) {
+      const parsed = Date.parse(board.serverNow);
+      if (!Number.isNaN(parsed)) {
+        setClockOffsetMs(parsed - Date.now());
+      }
+    }
+    setNowMs(Date.now());
+  }, []);
 
   const navigateToRoute = useCallback(
     (
@@ -166,10 +192,13 @@ export function App() {
         window.clearTimeout(toastTimerRef.current);
       }
       setToast({ id: Date.now(), text, tone });
-      toastTimerRef.current = window.setTimeout(() => {
-        setToast(null);
-        toastTimerRef.current = null;
-      }, 2400);
+      toastTimerRef.current = window.setTimeout(
+        () => {
+          setToast(null);
+          toastTimerRef.current = null;
+        },
+        tone === 'error' ? 3800 : 2400,
+      );
     },
     [],
   );
@@ -182,20 +211,27 @@ export function App() {
     };
   }, []);
 
-  const refreshTodayIfNeeded = useCallback(() => {
-    const freshToday = getTodayKey();
-    setTodayKey((prevToday) => {
-      if (prevToday === freshToday) return prevToday;
-      setSelectedDate((prevSelected) => (prevSelected === prevToday ? freshToday : prevSelected));
-      const parsed = parseDateKey(freshToday);
-      setViewMonth({ year: parsed.getFullYear(), monthIndex: parsed.getMonth() });
-      return freshToday;
-    });
+  // Live 1-second clock so countdowns and block boundaries transition automatically without reload
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
   }, []);
 
+  // Roll over selectedDate and calendar month cleanly when midnight passes in clubTimezone
+  useEffect(() => {
+    const prevToday = prevTodayKeyRef.current;
+    if (prevToday === todayKey) return;
+    prevTodayKeyRef.current = todayKey;
+    setSelectedDate((prevSelected) => (prevSelected === prevToday ? todayKey : prevSelected));
+    const parsed = parseDateKey(todayKey);
+    setViewMonth({ year: parsed.getFullYear(), monthIndex: parsed.getMonth() });
+  }, [todayKey]);
+
   const hydrate = useCallback(async (options: { force?: boolean } = {}) => {
-    const nowMs = Date.now();
-    if (!options.force && stateRef.current && nowMs - lastHydrateOkRef.current < 1_000) {
+    const now = Date.now();
+    if (!options.force && stateRef.current && now - lastHydrateOkRef.current < 1_000) {
       return;
     }
 
@@ -209,6 +245,7 @@ export function App() {
       }
 
       lastHydrateOkRef.current = Date.now();
+      syncServerClock(board);
       setState(board);
       setLoadError(null);
       setFocusedMemberId((prev) => {
@@ -238,7 +275,7 @@ export function App() {
         setLoadError(err instanceof Error ? err.message : 'Unable to reach SPBarOffice API.');
       }
     }
-  }, []);
+  }, [syncServerClock]);
 
   useEffect(() => {
     void hydrate({ force: true });
@@ -246,7 +283,7 @@ export function App() {
 
   useEffect(() => {
     const onResume = () => {
-      refreshTodayIfNeeded();
+      setNowMs(Date.now());
       void hydrate();
     };
     const onVisibilityChange = () => {
@@ -256,7 +293,7 @@ export function App() {
     };
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
-        refreshTodayIfNeeded();
+        setNowMs(Date.now());
         void hydrate({ force: true });
       }
     };
@@ -268,7 +305,7 @@ export function App() {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pageshow', onPageShow);
     };
-  }, [hydrate, refreshTodayIfNeeded]);
+  }, [hydrate]);
 
   const resolvedScreen = useMemo(() => {
     if (!state) return null;
@@ -329,28 +366,48 @@ export function App() {
     setViewMonth({ year: d.getFullYear(), monthIndex: d.getMonth() });
   }, [todayKey]);
 
-  const persistOwnDayLog = useCallback(
-    (dateKey: string, computeNext: (current: DayLog) => DayLog) => {
-      if (!state?.currentUser || !isEditableDate(dateKey, todayKey)) return;
+  const persistOwnSlotLog = useCallback(
+    (
+      dateKey: string,
+      slot: SessionPeriod,
+      computeNext: (current: DayLog) => DayLog,
+    ): boolean => {
+      if (!state?.currentUser) return false;
+      const liveSchedule = evaluateDayWindows(
+        new Date(Date.now() + clockOffsetMs),
+        state.settings.sessionWindows,
+        state.settings.clubTimezone,
+      );
+      if (!isSlotEditableNow(dateKey, slot, liveSchedule)) {
+        showToast(formatSlotLockReason(dateKey, slot, liveSchedule), 'error');
+        setNowMs(Date.now());
+        return false;
+      }
+
       const myId = state.currentUser.id;
       const prevDay = getDayLog(state.logs, myId, dateKey);
       const nextDay = computeNext(prevDay);
+      const nextSlot = nextDay[slot];
 
       setState((prev) => {
         if (!prev) return prev;
+        const existingDay = getDayLog(prev.logs, myId, dateKey);
         return {
           ...prev,
           logs: {
             ...prev.logs,
             [myId]: {
               ...(prev.logs[myId] ?? {}),
-              [dateKey]: nextDay,
+              [dateKey]: {
+                ...existingDay,
+                [slot]: nextSlot,
+              },
             },
           },
         };
       });
 
-      void saveDayLog(dateKey, dayLogToChecks(nextDay))
+      void saveSlotLog(dateKey, slot, sessionLogToChecks(nextSlot))
         .then((res) => {
           setState((prev) => {
             if (!prev) return prev;
@@ -372,15 +429,17 @@ export function App() {
               ? err.message
               : 'Could not save — refreshing board';
           showToast(msg, 'error');
+          setNowMs(Date.now());
           void hydrate({ force: true });
         });
+      return true;
     },
-    [state, todayKey, hydrate, showToast],
+    [state, clockOffsetMs, hydrate, showToast],
   );
 
   const handleToggleExercise = useCallback(
     (period: SessionPeriod, exerciseId: string) => {
-      if (!state?.currentUser || !isEditableDate(selectedDate, todayKey)) return;
+      if (!state?.currentUser) return;
       const ex = state.exercises.find((e) => e.id === exerciseId);
       if (!ex) return;
       const activeExercises = getActiveExercises(state.exercises);
@@ -394,7 +453,7 @@ export function App() {
       let completedSweepNow = false;
       let bonusLoggedText: string | null = null;
 
-      persistOwnDayLog(selectedDate, (currentDay) => {
+      const accepted = persistOwnSlotLog(selectedDate, period, (currentDay) => {
         const wasSlotDone = isSessionComplete(
           currentDay[period],
           activeExercises,
@@ -433,6 +492,7 @@ export function App() {
         }
         return nextDay;
       });
+      if (!accepted) return;
 
       if (completedSweepNow) {
         triggerHaptic('sweep');
@@ -447,12 +507,12 @@ export function App() {
         triggerHaptic('tap');
       }
     },
-    [state, selectedDate, todayKey, persistOwnDayLog, showToast],
+    [state, selectedDate, persistOwnSlotLog, showToast],
   );
 
   const handleToggleWholeSession = useCallback(
     (dateKey: string, period: SessionPeriod) => {
-      if (!state?.currentUser || !isEditableDate(dateKey, todayKey)) return;
+      if (!state?.currentUser) return;
       const activeExercises = getActiveExercises(state.exercises);
       const requiredPerSession =
         state.settings.requiredExercisesPerSession ?? DEFAULT_REQUIRED_EXERCISES;
@@ -467,7 +527,7 @@ export function App() {
       let sweptDay = false;
       let doneSummary = '';
 
-      persistOwnDayLog(dateKey, (currentDay) => {
+      const accepted = persistOwnSlotLog(dateKey, period, (currentDay) => {
         const alreadyDone = isSessionComplete(
           currentDay[period],
           activeExercises,
@@ -519,6 +579,7 @@ export function App() {
         sweptDay = !wasFullDay && isFullDay;
         return nextDay;
       });
+      if (!accepted) return;
 
       if (sweptDay) {
         triggerHaptic('sweep');
@@ -530,17 +591,17 @@ export function App() {
         triggerHaptic('tap');
       }
     },
-    [state, todayKey, persistOwnDayLog, showToast],
+    [state, persistOwnSlotLog, showToast],
   );
 
   const handleLogTimedExercise = useCallback(
     (period: SessionPeriod, exerciseId: string) => {
-      if (!state?.currentUser || !isEditableDate(selectedDate, todayKey)) return;
+      if (!state?.currentUser) return;
       const ex = state.exercises.find((e) => e.id === exerciseId);
       if (!ex) return;
       const { target } = getUserExerciseTarget(state.currentUser, ex, selectedDate);
 
-      persistOwnDayLog(selectedDate, (currentDay) => {
+      const accepted = persistOwnSlotLog(selectedDate, period, (currentDay) => {
         const nextExercises = {
           ...currentDay[period].exercises,
           [exerciseId]: {
@@ -554,9 +615,10 @@ export function App() {
           [period]: { ...currentDay[period], exercises: nextExercises },
         };
       });
+      if (!accepted) return;
       showToast(`${target}s ${ex.name} logged for ${SLOT_LABEL[period]}`, period);
     },
-    [state, selectedDate, todayKey, persistOwnDayLog, showToast],
+    [state, selectedDate, persistOwnSlotLog, showToast],
   );
 
   const handleLogin = useCallback(
@@ -565,6 +627,7 @@ export function App() {
       const board = await loginAccount({ username, password });
       authGenRef.current += 1;
       lastHydrateOkRef.current = Date.now();
+      syncServerClock(board);
       markGuestDismissedOnboarding();
       setGuestDismissed(true);
       setState(board);
@@ -584,7 +647,7 @@ export function App() {
       }
       window.scrollTo({ top: 0, behavior: 'auto' });
     },
-    [navigateToRoute],
+    [navigateToRoute, syncServerClock],
   );
 
   const handleRegister = useCallback(
@@ -601,6 +664,7 @@ export function App() {
       const board = await registerAccount(input);
       authGenRef.current += 1;
       lastHydrateOkRef.current = Date.now();
+      syncServerClock(board);
       markGuestDismissedOnboarding();
       setGuestDismissed(true);
       if (board.currentUser) {
@@ -616,7 +680,7 @@ export function App() {
       navigateToRoute({ screen: 'app' }, { replace: true });
       window.scrollTo({ top: 0, behavior: 'auto' });
     },
-    [todayKey, navigateToRoute],
+    [todayKey, navigateToRoute, syncServerClock],
   );
 
   const handleLogout = useCallback(async () => {
@@ -624,13 +688,14 @@ export function App() {
     const board = await logoutAccount();
     authGenRef.current += 1;
     lastHydrateOkRef.current = Date.now();
+    syncServerClock(board);
     markGuestDismissedOnboarding();
     setGuestDismissed(true);
     setState(board);
     setActiveView('board');
     navigateToRoute({ screen: 'app' }, { replace: true });
     setWelcomeVisible(false);
-  }, [navigateToRoute]);
+  }, [navigateToRoute, syncServerClock]);
 
   const handleBrowseBoard = useCallback(() => {
     markGuestDismissedOnboarding();
@@ -725,9 +790,10 @@ export function App() {
   const handleUpdateSettings = useCallback(
     async (patch: Partial<ClubSettings> & { clubName?: string }) => {
       const board = await updateClubSettings(patch);
+      syncServerClock(board);
       setState(board);
     },
-    [],
+    [syncServerClock],
   );
 
   const handleCreateExercise = useCallback(
@@ -872,7 +938,6 @@ export function App() {
   const ownDayLog = currentUser
     ? getDayLog(state.logs, currentUser.id, selectedDate)
     : createEmptyDayLog();
-  const preferredPeriod = getPreferredPeriodForHour(new Date().getHours());
 
   return (
     <div className="app-shell">
@@ -901,7 +966,7 @@ export function App() {
                     exercises={state.exercises}
                     requiredExercisesPerSession={state.settings.requiredExercisesPerSession}
                     todayKey={todayKey}
-                    preferredPeriod={preferredPeriod}
+                    daySchedule={daySchedule}
                     onStartStopwatch={handleStartWelcomeStopwatch}
                     onCheckFirstSession={(period) => {
                       setSelectedDate(todayKey);
@@ -918,6 +983,7 @@ export function App() {
                   requiredExercisesPerSession={state.settings.requiredExercisesPerSession}
                   selectedDate={selectedDate}
                   todayKey={todayKey}
+                  daySchedule={daySchedule}
                   dayLog={ownDayLog}
                   timerStartSignal={timerStartSignal}
                   onSelectDate={handleSelectDate}
@@ -933,6 +999,7 @@ export function App() {
                   monthIndex={viewMonth.monthIndex}
                   todayKey={todayKey}
                   selectedDate={selectedDate}
+                  hasActiveWindow={Boolean(daySchedule.activeSlot)}
                   calendarScope={calendarScope}
                   focusedMember={focusedMember}
                   onChangeMonth={handleChangeMonth}
@@ -964,6 +1031,7 @@ export function App() {
               state={state}
               rankedStats={rankedStats}
               todayKey={todayKey}
+              daySchedule={daySchedule}
               currentUserId={currentUser?.id ?? null}
               onToggleOwnSession={handleToggleWholeSession}
               onInspectMemberOnBoard={(dateKey, memberId) => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type {
   AppState,
   ClubSettings,
@@ -6,10 +6,17 @@ import type {
   ExerciseIconKind,
   ExerciseUnit,
   Member,
+  SessionPeriod,
+  SessionWindows,
 } from '../types';
 import { MEMBER_PALETTE } from '../types';
-import { ApiError } from '../lib/api';
-import { getTodayKey } from '../lib/dates';
+import { ApiError, getClientTimezone } from '../lib/api';
+import {
+  DEFAULT_CLUB_TIMEZONE,
+  DEFAULT_SESSION_WINDOWS,
+  resolveSessionWindows,
+  validateSessionWindows,
+} from '../lib/dates';
 import {
   DEFAULT_REQUIRED_EXERCISES,
   MAX_REQUIRED_EXERCISES,
@@ -27,6 +34,7 @@ import { RemindersCard } from './RemindersCard';
 import {
   ChevronDownIcon,
   ChevronUpIcon,
+  ClockIcon,
   DownloadIcon,
   ExerciseGlyph,
   EyeIcon,
@@ -78,6 +86,53 @@ interface AccountSettingsViewProps {
 
 const REQUIRED_QUICK_OPTIONS = [1, 2, 3, 4, 5] as const;
 
+const COMMON_TIMEZONES = [
+  'Europe/Madrid',
+  'Europe/London',
+  'Europe/Paris',
+  'Europe/Berlin',
+  'Europe/Lisbon',
+  'Europe/Amsterdam',
+  'Europe/Rome',
+  'UTC',
+  'America/New_York',
+  'America/Chicago',
+  'America/Denver',
+  'America/Los_Angeles',
+  'America/Sao_Paulo',
+  'Asia/Dubai',
+  'Asia/Singapore',
+  'Asia/Tokyo',
+  'Australia/Sydney',
+] as const;
+
+const WINDOW_SLOT_ROWS: ReadonlyArray<{ slot: SessionPeriod; label: string }> = [
+  { slot: 'am', label: 'Morning · AM' },
+  { slot: 'pm', label: 'Afternoon · PM' },
+  { slot: 'night', label: 'Night' },
+];
+
+function getSupportedTimezones(extraZones: Array<string | null | undefined>): {
+  common: string[];
+  all: string[];
+} {
+  const commonSet = new Set<string>(COMMON_TIMEZONES);
+  for (const z of extraZones) {
+    if (z && z.trim()) commonSet.add(z.trim());
+  }
+  const common = Array.from(commonSet);
+  let supported: string[] = [];
+  try {
+    const intlWithSupported = Intl as unknown as { supportedValuesOf?: (key: string) => string[] };
+    if (typeof intlWithSupported.supportedValuesOf === 'function') {
+      supported = intlWithSupported.supportedValuesOf('timeZone').filter((tz) => !commonSet.has(tz));
+    }
+  } catch {
+    supported = [];
+  }
+  return { common, all: supported };
+}
+
 function parseClampedInt(raw: string, min: number, max: number, fallback: number): number {
   const trimmed = raw.trim();
   if (!trimmed) return fallback;
@@ -127,10 +182,35 @@ export function AccountSettingsView({
   const [newPassword, setNewPassword] = useState('');
   const [profileMsg, setProfileMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
+  const configuredWindows = useMemo(
+    () => resolveSessionWindows(state.settings.sessionWindows),
+    [state.settings.sessionWindows],
+  );
+  const configuredClubTz = state.settings.clubTimezone ?? DEFAULT_CLUB_TIMEZONE;
+  const browserTz = getClientTimezone();
+
   const [clubName, setClubName] = useState(state.clubName);
   const [inviteCode, setInviteCode] = useState(state.settings.inviteCode ?? '');
   const [requiredInput, setRequiredInput] = useState(String(configuredRequired));
+  const [sessionWindows, setSessionWindows] = useState<SessionWindows>(configuredWindows);
+  const [lastNightCustomEnd, setLastNightCustomEnd] = useState<string>(
+    configuredWindows.night.end === '24:00' ? '23:30' : configuredWindows.night.end,
+  );
+  const [clubTimezone, setClubTimezone] = useState<string>(configuredClubTz);
   const [clubMsg, setClubMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  const timezoneOptions = useMemo(
+    () => getSupportedTimezones([configuredClubTz, clubTimezone, browserTz]),
+    [configuredClubTz, clubTimezone, browserTz],
+  );
+  const windowsValidation = useMemo(
+    () => validateSessionWindows(sessionWindows),
+    [sessionWindows],
+  );
+  const hasBlockGaps =
+    windowsValidation.ok &&
+    (sessionWindows.am.end !== sessionWindows.pm.start ||
+      sessionWindows.pm.end !== sessionWindows.night.start);
 
   // Create workout form state
   const [newExName, setNewExName] = useState('');
@@ -178,6 +258,17 @@ export function AccountSettingsView({
   useEffect(() => {
     setRequiredInput(String(configuredRequired));
   }, [configuredRequired]);
+
+  useEffect(() => {
+    setSessionWindows(configuredWindows);
+    if (configuredWindows.night.end !== '24:00') {
+      setLastNightCustomEnd(configuredWindows.night.end);
+    }
+  }, [configuredWindows]);
+
+  useEffect(() => {
+    setClubTimezone(configuredClubTz);
+  }, [configuredClubTz]);
 
   const effectiveVisibleExercises = getVisibleExercisesForUser(
     activeExercises,
@@ -232,6 +323,11 @@ export function AccountSettingsView({
   const handleSaveClub = async (e: React.FormEvent) => {
     e.preventDefault();
     setClubMsg(null);
+    const validated = validateSessionWindows(sessionWindows);
+    if (!validated.ok) {
+      setClubMsg({ kind: 'err', text: validated.error });
+      return;
+    }
     const parsedRequired = parseClampedInt(
       requiredInput,
       MIN_REQUIRED_EXERCISES,
@@ -243,15 +339,35 @@ export function AccountSettingsView({
         clubName,
         inviteCode,
         requiredExercisesPerSession: parsedRequired,
+        clubTimezone,
+        sessionWindows: validated.windows,
       });
       setRequiredInput(String(parsedRequired));
-      setClubMsg({ kind: 'ok', text: 'Club rules saved to SQLite.' });
+      setClubMsg({ kind: 'ok', text: 'Club rules & daily time blocks saved to SQLite.' });
     } catch (err) {
       setClubMsg({
         kind: 'err',
         text: err instanceof ApiError ? err.message : 'Failed to update rules.',
       });
     }
+  };
+
+  const handleUpdateWindowField = (
+    slot: SessionPeriod,
+    field: 'start' | 'end',
+    value: string,
+  ) => {
+    setClubMsg(null);
+    if (slot === 'night' && field === 'end' && value !== '24:00' && value) {
+      setLastNightCustomEnd(value);
+    }
+    setSessionWindows((prev) => ({
+      ...prev,
+      [slot]: {
+        ...prev[slot],
+        [field]: value,
+      },
+    }));
   };
 
   const handleQuickRule = async (patch: Partial<ClubSettings>) => {
@@ -404,7 +520,7 @@ export function AccountSettingsView({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `spbaroffice-export-${getTodayKey()}.json`;
+      a.download = `spbaroffice-export-${todayKey}.json`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -791,7 +907,10 @@ export function AccountSettingsView({
 
       {/* Right column: Reminders, Workouts, Club Rules, Roster */}
       <div className="settings-stack">
-        <RemindersCard />
+        <RemindersCard
+          sessionWindows={state.settings.sessionWindows}
+          clubTimezone={state.settings.clubTimezone}
+        />
 
         <section className="panel">
           <div className="panel-head">
@@ -1269,6 +1388,158 @@ export function AccountSettingsView({
               <span className="field-help">{minWorkoutsHelper}</span>
             </div>
 
+            <div className="time-blocks-box">
+              <div className="time-blocks-head">
+                <span className="time-blocks-title">
+                  <ClockIcon size={14} />
+                  <span>Daily Live Time Blocks (BeReal Windows)</span>
+                </span>
+                {me.isAdmin && (
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => {
+                      setClubMsg(null);
+                      setSessionWindows({
+                        am: { ...DEFAULT_SESSION_WINDOWS.am },
+                        pm: { ...DEFAULT_SESSION_WINDOWS.pm },
+                        night: { ...DEFAULT_SESSION_WINDOWS.night },
+                      });
+                    }}
+                  >
+                    Reset defaults
+                  </button>
+                )}
+              </div>
+
+              <div className="time-blocks-list">
+                {WINDOW_SLOT_ROWS.map(({ slot, label }) => {
+                  const win = sessionWindows[slot];
+                  const isNightMidnight = slot === 'night' && win.end === '24:00';
+                  return (
+                    <div key={slot} className="time-block-row">
+                      <span className={`period-badge is-${slot}`}>{label}</span>
+                      <div className="time-block-inputs">
+                        <input
+                          type="time"
+                          className="text-input time-input"
+                          aria-label={`${label} start time`}
+                          value={win.start}
+                          disabled={!me.isAdmin}
+                          onChange={(e) => handleUpdateWindowField(slot, 'start', e.target.value)}
+                          required
+                        />
+                        <span className="time-block-sep" aria-hidden="true">
+                          –
+                        </span>
+                        {isNightMidnight ? (
+                          <div className="time-midnight-wrap">
+                            <span
+                              className="time-midnight-chip"
+                              title="End of day (24:00 midnight)"
+                            >
+                              24:00
+                            </span>
+                            {me.isAdmin && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-xs"
+                                onClick={() =>
+                                  handleUpdateWindowField(slot, 'end', lastNightCustomEnd || '23:30')
+                                }
+                              >
+                                Custom
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="time-midnight-wrap">
+                            <input
+                              type="time"
+                              className="text-input time-input"
+                              aria-label={`${label} end time`}
+                              value={win.end}
+                              disabled={!me.isAdmin}
+                              onChange={(e) => handleUpdateWindowField(slot, 'end', e.target.value)}
+                              required
+                            />
+                            {slot === 'night' && me.isAdmin && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-xs"
+                                title="Extend Night window to midnight (24:00)"
+                                onClick={() => handleUpdateWindowField('night', 'end', '24:00')}
+                              >
+                                24:00
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <label className="field time-blocks-tz-field">
+                <span className="time-blocks-tz-label">
+                  <span>Club Timezone</span>
+                  {me.isAdmin && browserTz && browserTz !== clubTimezone && (
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => {
+                        setClubMsg(null);
+                        setClubTimezone(browserTz);
+                      }}
+                    >
+                      Use {browserTz}
+                    </button>
+                  )}
+                </span>
+                <select
+                  className="select-input"
+                  value={clubTimezone}
+                  disabled={!me.isAdmin}
+                  onChange={(e) => {
+                    setClubMsg(null);
+                    setClubTimezone(e.target.value);
+                  }}
+                >
+                  <optgroup label="Common Timezones">
+                    {timezoneOptions.common.map((tz) => (
+                      <option key={tz} value={tz}>
+                        {tz}
+                      </option>
+                    ))}
+                  </optgroup>
+                  {timezoneOptions.all.length > 0 && (
+                    <optgroup label="All IANA Timezones">
+                      {timezoneOptions.all.map((tz) => (
+                        <option key={tz} value={tz}>
+                          {tz}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </label>
+
+              {!windowsValidation.ok ? (
+                <p className="feedback-msg is-err inline-feedback" role="alert">
+                  {windowsValidation.error}
+                </p>
+              ) : (
+                <span className="field-help">
+                  Members can only log workouts during today’s active block in{' '}
+                  <strong>{clubTimezone}</strong>. Once a block closes, it locks permanently.
+                  {hasBlockGaps
+                    ? ' Gaps between blocks stay read-only until the next window opens.'
+                    : ''}
+                </span>
+              )}
+            </div>
+
             {me.isAdmin && (
               <label className="field">
                 <span>Optional Office Join Code</span>
@@ -1294,7 +1565,11 @@ export function AccountSettingsView({
 
             {me.isAdmin && (
               <div>
-                <button type="submit" className="btn btn-primary btn-sm">
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={!windowsValidation.ok}
+                >
                   Save Club Rules
                 </button>
               </div>

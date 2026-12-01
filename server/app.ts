@@ -20,18 +20,21 @@ import type {
   ExerciseIconKind,
   ExerciseUnit,
   PublicUser,
+  SessionLog,
   SessionPeriod,
+  SessionWindows,
   StreakRule,
   StreakSchedule,
 } from './db.ts';
 import {
-  DEFAULT_CLUB_TIMEZONE,
   SESSION_PERIODS,
-  getDateKeyInTimezone,
+  evaluateSessionWindows,
+  formatNoActiveWindowError,
+  formatSlotLockError,
   isExerciseIconKind,
   isValidDateKey,
   isValidTimezone,
-  shiftDateKey,
+  validateSessionWindows,
 } from './db.ts';
 import type { PushService } from './push.ts';
 
@@ -158,11 +161,13 @@ function parseBaselinesRecord(raw: unknown): Record<string, number> | undefined 
 function parseSlotChecks(raw: unknown): Record<string, boolean> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const obj = raw as Record<string, unknown>;
-  // Accept either { exercises: { id: { completed: true } } } or { id: true }
+  // Accept { exercises: { id: { completed: true } | true } }, { checks: { id: true } }, or { id: true }
   const source =
     obj.exercises && typeof obj.exercises === 'object' && !Array.isArray(obj.exercises)
       ? (obj.exercises as Record<string, unknown>)
-      : obj;
+      : obj.checks && typeof obj.checks === 'object' && !Array.isArray(obj.checks)
+        ? (obj.checks as Record<string, unknown>)
+        : obj;
 
   const checks: Record<string, boolean> = {};
   for (const [exId, value] of Object.entries(source)) {
@@ -175,7 +180,59 @@ function parseSlotChecks(raw: unknown): Record<string, boolean> {
   return checks;
 }
 
-function buildBoardPayload(db: BarClubDb, currentUser: PublicUser | null) {
+function areSlotChecksEqual(
+  existing: SessionLog,
+  requestedChecks: Record<string, boolean>,
+): boolean {
+  const existingIds = new Set<string>();
+  for (const [exId, entry] of Object.entries(existing.exercises)) {
+    if (entry?.completed) existingIds.add(exId);
+  }
+  const requestedIds = new Set<string>();
+  for (const [exId, checked] of Object.entries(requestedChecks)) {
+    if (checked) requestedIds.add(exId);
+  }
+  if (existingIds.size !== requestedIds.size) return false;
+  for (const id of existingIds) {
+    if (!requestedIds.has(id)) return false;
+  }
+  return true;
+}
+
+function parseSessionWindowsPatch(
+  raw: unknown,
+  current: SessionWindows,
+): { ok: true; windows: SessionWindows } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'sessionWindows must be an object with am, pm, and night ranges.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const candidate = {
+    am: { ...current.am },
+    pm: { ...current.pm },
+    night: { ...current.night },
+  } as SessionWindows;
+
+  for (const slot of SESSION_PERIODS) {
+    if (obj[slot] === undefined) continue;
+    const slotRaw = obj[slot];
+    if (!slotRaw || typeof slotRaw !== 'object' || Array.isArray(slotRaw)) {
+      return { ok: false, error: `Invalid ${slot.toUpperCase()} time window.` };
+    }
+    const slotObj = slotRaw as Record<string, unknown>;
+    if (typeof slotObj.start !== 'string' || typeof slotObj.end !== 'string') {
+      return {
+        ok: false,
+        error: `${slot.toUpperCase()} window must include start and end times.`,
+      };
+    }
+    candidate[slot] = { start: slotObj.start, end: slotObj.end };
+  }
+
+  return validateSessionWindows(candidate);
+}
+
+function buildBoardPayload(db: BarClubDb, currentUser: PublicUser | null, now: Date) {
   const settings = db.getSettings(Boolean(currentUser?.isAdmin));
   const exercises = db.listExercises(true);
   const members = db.listPublicUsers();
@@ -184,10 +241,13 @@ function buildBoardPayload(db: BarClubDb, currentUser: PublicUser | null) {
     version: 3,
     clubName: settings.clubName,
     updatedAt: settings.updatedAt,
+    serverNow: now.toISOString(),
     settings: {
       schedule: settings.schedule,
       streakRule: settings.streakRule,
       requiredExercisesPerSession: settings.requiredExercisesPerSession,
+      clubTimezone: settings.clubTimezone,
+      sessionWindows: settings.sessionWindows,
       hasInviteCode: settings.hasInviteCode,
       ...(currentUser?.isAdmin ? { inviteCode: settings.inviteCode ?? '' } : {}),
     },
@@ -256,7 +316,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
       }
 
       if (pathname === '/api/board' && method === 'GET') {
-        sendApiJson(200, buildBoardPayload(db, currentUser));
+        sendApiJson(200, buildBoardPayload(db, currentUser, requestNow));
         return;
       }
 
@@ -334,7 +394,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         const newSession = generateSessionToken();
         const expiresAt = db.createSession(created.id, newSession.tokenHash, requestNow);
 
-        sendApiJson(201, buildBoardPayload(db, created), {
+        sendApiJson(201, buildBoardPayload(db, created, requestNow), {
           'Set-Cookie': buildSessionCookie(
             newSession.token,
             secureCookie,
@@ -378,7 +438,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           hiddenExerciseIds: user.hiddenExerciseIds,
         };
 
-        sendApiJson(200, buildBoardPayload(db, publicUser), {
+        sendApiJson(200, buildBoardPayload(db, publicUser, requestNow), {
           'Set-Cookie': buildSessionCookie(
             newSession.token,
             secureCookie,
@@ -393,7 +453,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         if (tokenHash) {
           db.deleteSession(tokenHash);
         }
-        sendJson(res, 200, buildBoardPayload(db, null), {
+        sendJson(res, 200, buildBoardPayload(db, null, requestNow), {
           'Set-Cookie': buildClearSessionCookie(secureCookie),
         });
         return;
@@ -442,7 +502,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
             baselines,
             hiddenExerciseIds,
           });
-          sendApiJson(200, buildBoardPayload(db, updated));
+          sendApiJson(200, buildBoardPayload(db, updated, requestNow));
         } catch (err) {
           if (err instanceof Error && err.message.startsWith('MIN_VISIBLE_EXERCISES:')) {
             const minCount = Number(err.message.split(':')[1]) || 3;
@@ -453,6 +513,49 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           }
           throw err;
         }
+        return;
+      }
+
+      const slotLogMatch = pathname.match(/^\/api\/logs\/(\d{4}-\d{2}-\d{2})\/(am|pm|night)$/);
+      if (slotLogMatch && method === 'PUT') {
+        if (!currentUser) {
+          sendJson(res, 401, { error: 'Sign in to log your sessions.' });
+          return;
+        }
+        const dateKey = slotLogMatch[1];
+        const slot = slotLogMatch[2] as SessionPeriod;
+        if (!isValidDateKey(dateKey)) {
+          sendApiJson(400, { error: 'Invalid date key.' });
+          return;
+        }
+
+        const settings = db.getSettings(false);
+        const evaluated = evaluateSessionWindows(
+          requestNow,
+          settings.sessionWindows,
+          settings.clubTimezone,
+        );
+
+        if (dateKey > evaluated.todayKey) {
+          sendApiJson(400, { error: 'Cannot log future dates.' });
+          return;
+        }
+        if (dateKey < evaluated.todayKey) {
+          sendApiJson(400, {
+            error: "You can only log workouts during today's active time block.",
+          });
+          return;
+        }
+
+        if (evaluated.slots[slot].status !== 'open') {
+          sendApiJson(400, { error: formatSlotLockError(slot, evaluated) });
+          return;
+        }
+
+        const body = await readJsonBody(req);
+        const checks = parseSlotChecks(body);
+        const saved = db.replaceUserSlotLog(currentUser, dateKey, slot, checks, requestNow);
+        sendApiJson(200, { ok: true, dateKey, slot, dayLog: saved });
         return;
       }
 
@@ -468,32 +571,54 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           return;
         }
 
-        const rawHeaderTz = req.headers['x-timezone'];
-        const clientTz =
-          typeof rawHeaderTz === 'string' && isValidTimezone(rawHeaderTz)
-            ? rawHeaderTz.trim()
-            : null;
-        const effectiveTz =
-          clientTz ?? db.getUserSavedTimezone(currentUser.id) ?? DEFAULT_CLUB_TIMEZONE;
-        const todayKey = getDateKeyInTimezone(requestNow, effectiveTz);
-        const minEditableKey = shiftDateKey(todayKey, -1);
+        const settings = db.getSettings(false);
+        const evaluated = evaluateSessionWindows(
+          requestNow,
+          settings.sessionWindows,
+          settings.clubTimezone,
+        );
 
-        if (dateKey > todayKey) {
+        if (dateKey > evaluated.todayKey) {
           sendApiJson(400, { error: 'Cannot log future dates.' });
           return;
         }
-        if (dateKey < minEditableKey) {
-          sendApiJson(400, { error: 'You can only edit logs for today and yesterday.' });
+        if (dateKey < evaluated.todayKey) {
+          sendApiJson(400, {
+            error: "You can only log workouts during today's active time block.",
+          });
           return;
         }
 
         const body = await readJsonBody(req);
-        const slotsPayload = {} as Record<SessionPeriod, Record<string, boolean>>;
+        const existing = db.getUserDayLog(currentUser.id, dateKey);
+
+        // Reject any attempt to modify closed or upcoming blocks so saved closed slots are never altered
         for (const slot of SESSION_PERIODS) {
-          slotsPayload[slot] = parseSlotChecks(body[slot]);
+          if (body[slot] === undefined) continue;
+          if (evaluated.slots[slot].status === 'open') continue;
+          const requestedChecks = parseSlotChecks(body[slot]);
+          if (!areSlotChecksEqual(existing[slot], requestedChecks)) {
+            sendApiJson(400, { error: formatSlotLockError(slot, evaluated) });
+            return;
+          }
         }
 
-        const saved = db.replaceUserDayLog(currentUser, dateKey, slotsPayload);
+        if (!evaluated.activeSlot) {
+          sendApiJson(400, { error: formatNoActiveWindowError(evaluated) });
+          return;
+        }
+
+        const activeSlot = evaluated.activeSlot;
+        const saved =
+          body[activeSlot] !== undefined
+            ? db.replaceUserSlotLog(
+                currentUser,
+                dateKey,
+                activeSlot,
+                parseSlotChecks(body[activeSlot]),
+                requestNow,
+              )
+            : existing;
         sendApiJson(200, { ok: true, dateKey, dayLog: saved });
         return;
       }
@@ -522,7 +647,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
 
         db.createExercise({ name, unit, defaultBaseline, weeklyIncrement, icon });
         const freshUser = db.getSessionUser(tokenHash!, requestNow);
-        sendApiJson(201, buildBoardPayload(db, freshUser));
+        sendApiJson(201, buildBoardPayload(db, freshUser, requestNow));
         return;
       }
 
@@ -569,7 +694,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
             return;
           }
           const freshUser = db.getSessionUser(tokenHash!, requestNow);
-          sendApiJson(200, buildBoardPayload(db, freshUser));
+          sendApiJson(200, buildBoardPayload(db, freshUser, requestNow));
         } catch (err) {
           if (err instanceof Error && err.message === 'LAST_ACTIVE_EXERCISE') {
             sendApiJson(400, { error: 'Keep at least one active exercise in the routine.' });
@@ -594,11 +719,35 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         if (body.requiredExercisesPerSession !== undefined) {
           const parsed = parseFiniteNumber(body.requiredExercisesPerSession);
           if (parsed === null) {
-            sendJson(res, 400, { error: 'Invalid minimum workouts per session.' });
+            sendApiJson(400, { error: 'Invalid minimum workouts per session.' });
             return;
           }
           requiredExercisesPerSession = parsed;
         }
+
+        let clubTimezone: string | undefined;
+        if (body.clubTimezone !== undefined) {
+          if (typeof body.clubTimezone !== 'string' || !isValidTimezone(body.clubTimezone)) {
+            sendApiJson(400, { error: 'Invalid club timezone.' });
+            return;
+          }
+          clubTimezone = body.clubTimezone.trim();
+        }
+
+        let sessionWindows: SessionWindows | undefined;
+        if (body.sessionWindows !== undefined) {
+          const currentSettings = db.getSettings(false);
+          const parsedWindows = parseSessionWindowsPatch(
+            body.sessionWindows,
+            currentSettings.sessionWindows,
+          );
+          if (!parsedWindows.ok) {
+            sendApiJson(400, { error: parsedWindows.error });
+            return;
+          }
+          sessionWindows = parsedWindows.windows;
+        }
+
         db.updateSettings({
           clubName: typeof body.clubName === 'string' ? body.clubName : undefined,
           schedule:
@@ -610,9 +759,11 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
               ? (body.streakRule as StreakRule)
               : undefined,
           requiredExercisesPerSession,
+          clubTimezone,
+          sessionWindows,
           inviteCode: typeof body.inviteCode === 'string' ? body.inviteCode : undefined,
         });
-        sendApiJson(200, buildBoardPayload(db, currentUser));
+        sendApiJson(200, buildBoardPayload(db, currentUser, requestNow));
         return;
       }
 
@@ -655,7 +806,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           sendApiJson(404, { error: 'User not found.' });
           return;
         }
-        sendApiJson(200, buildBoardPayload(db, currentUser));
+        sendApiJson(200, buildBoardPayload(db, currentUser, requestNow));
         return;
       }
 

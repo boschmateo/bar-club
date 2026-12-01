@@ -56,7 +56,7 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 | [IDEA-007](#idea-007-earned-weekly-progression--option-to-hold-previous-numbers) | Earned weekly progression & option to hold previous numbers | `feature` | `todo` | L | `IDEA-003` (done) | _TBD_ |
 | [IDEA-008](#idea-008-unlockable--collectible-badges) | Unlockable & collectible badges | `feature` | `todo` | L | `IDEA-003` (done) | _TBD_ |
 | [IDEA-009](#idea-009-search-for-cheap-domains-for-spbaroffice) | Search for cheap domains for `spbaroffice` | `research` | `todo` | XS | — | _TBD_ |
-| [IDEA-010](#idea-010-live-bereal-style-daily-time-blocks-lock-past--upcoming-slots) | Live BeReal-style daily time blocks (lock past & upcoming slots) | `feature` | `todo` | M–L | — | _TBD_ |
+| [IDEA-010](#idea-010-live-bereal-style-daily-time-blocks-lock-past--upcoming-slots) | Live BeReal-style daily time blocks (lock past & upcoming slots) | `feature` | `done` | M–L | — | [PR #4](https://github.com/boschmateo/bar-club/pull/4) |
 
 ---
 
@@ -509,11 +509,11 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 
 ### IDEA-010: Live BeReal-style daily time blocks (lock past & upcoming slots)
 - **Type:** `feature`
-- **Status:** `todo`
+- **Status:** `done`
 - **Size:** M–L
 - **Suggested Branch:** `feat/idea-010-live-time-blocks`
 - **Depends On:** None (supersedes `IDEA-001`'s 1-day backfill window)
-- **PR / Output:** _TBD_
+- **PR / Output:** [PR #4](https://github.com/boschmateo/bar-club/pull/4)
 
 #### Original Request
 > [19:20, 1/12/2026] Ru: New idea. I want to instead of being able to change up to yesterday's data this works kind of a bereal. We set three blocks in the day and you must complete each before the time finishes. You can only set the exercises in your current time. Once it passes that's it.
@@ -578,10 +578,10 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 - `server/server.test.ts`, `server/push.test.ts`, `src/lib/dates.test.ts` (new or existing tests)
 
 #### Acceptance Criteria
-- [ ] Admin can configure the start and end times of the 3 daily blocks (AM, PM, Night) in Club Rules with validation against overlaps/invalid ranges.
-- [ ] Backend rejects logging/editing any past date (including yesterday), any future date, any already-closed block today, and any upcoming block today — while never wiping previously saved closed blocks when updating the active block.
-- [ ] `SessionConsole` shows a live ticking countdown on the currently active block, automatically transitions at block boundaries, and locks closed/upcoming blocks cleanly.
-- [ ] `WallMatrix` and `HangTimer` only allow logging to today's currently active block.
-- [ ] Existing logs, streaks, and `club_settings` migrate cleanly with zero data loss.
-- [ ] Unit & API tests cover inside-window edits, closed-block rejection, upcoming-block rejection, yesterday rejection, between-block gaps, and midnight (`24:00`) boundaries.
-- [ ] `npm test`, `npm run typecheck`, and `npm run build` pass.
+- [x] Admin can configure the start and end times of the 3 daily blocks (AM, PM, Night) in Club Rules with validation against overlaps/invalid ranges.
+- [x] Backend rejects logging/editing any past date (including yesterday), any future date, any already-closed block today, and any upcoming block today — while never wiping previously saved closed blocks when updating the active block.
+- [x] `SessionConsole` shows a live ticking countdown on the currently active block, automatically transitions at block boundaries, and locks closed/upcoming blocks cleanly.
+- [x] `WallMatrix` and `HangTimer` only allow logging to today's currently active block.
+- [x] Existing logs, streaks, and `club_settings` migrate cleanly with zero data loss.
+- [x] Unit & API tests cover inside-window edits, closed-block rejection, upcoming-block rejection, yesterday rejection, between-block gaps, and midnight (`24:00`) boundaries.
+- [x] `npm test`, `npm run typecheck`, and `npm run build` pass.

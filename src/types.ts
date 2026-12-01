@@ -2,6 +2,15 @@ export type SessionPeriod = 'am' | 'pm' | 'night';
 
 export const SESSION_PERIODS: readonly SessionPeriod[] = ['am', 'pm', 'night'];
 
+export interface SessionWindow {
+  start: string; // HH:MM (00:00..23:59)
+  end: string; // HH:MM (00:01..24:00)
+}
+
+export type SessionWindows = Record<SessionPeriod, SessionWindow>;
+
+export type SlotWindowStatus = 'closed' | 'open' | 'upcoming';
+
 export type StreakSchedule = 'weekdays' | 'everyday';
 
 export type StreakRule = 'full' | 'two' | 'any';
@@ -82,6 +91,8 @@ export interface ClubSettings {
   schedule: StreakSchedule;
   streakRule: StreakRule;
   requiredExercisesPerSession?: number;
+  clubTimezone?: string;
+  sessionWindows?: SessionWindows;
   hasInviteCode?: boolean;
   inviteCode?: string;
 }
@@ -90,6 +101,7 @@ export interface AppState {
   version: 3;
   clubName: string;
   updatedAt: string;
+  serverNow?: string;
   settings: ClubSettings;
   exercises: ExerciseDefinition[];
   members: Member[];
