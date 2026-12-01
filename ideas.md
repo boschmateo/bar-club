@@ -55,7 +55,7 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 | [IDEA-003](#idea-003-admin-workout-catalog-logos-weekly-increases--min-3-to-complete) | Admin workout catalog, logos, weekly increases & min-3 to complete | `feature` | `todo` | L | — | _TBD_ |
 | [IDEA-004](#idea-004-team--department-pills-pick-existing-or-create-new) | Team & department pills (pick existing or create new) | `feature` | `todo` | M | — | _TBD_ |
 | [IDEA-005](#idea-005-how-can-we-improve-avatars) | How can we improve avatars? | `exploration` | `todo` | S | — | _TBD_ |
-| [IDEA-006](#idea-006-local-on-device-camera-ai-rep-detection) | Local on-device camera AI rep detection | `exploration` | `todo` | M | — | _TBD_ |
+| [IDEA-006](#idea-006-local-on-device-camera-ai-rep-detection) | Local on-device camera AI rep detection | `exploration` | `done` | M | — | [Feasibility Report](docs/explorations/local-camera-ai-detection.md) ([PR #3](https://github.com/boschmateo/bar-club/pull/3)) |
 | [IDEA-007](#idea-007-earned-weekly-progression--option-to-hold-previous-numbers) | Earned weekly progression & option to hold previous numbers | `feature` | `todo` | L | `IDEA-003` (recommended) | _TBD_ |
 | [IDEA-008](#idea-008-unlockable--collectible-badges) | Unlockable & collectible badges | `feature` | `todo` | L | `IDEA-003` (recommended) | _TBD_ |
 | [IDEA-009](#idea-009-search-for-cheap-domains-for-spbaroffice) | Search for cheap domains for `spbaroffice` | `research` | `todo` | XS | — | _TBD_ |
@@ -311,11 +311,11 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 
 ### IDEA-006: Local on-device camera AI rep detection
 - **Type:** `exploration`
-- **Status:** `todo`
+- **Status:** `done`
 - **Size:** M
 - **Suggested Output:** `docs/explorations/local-camera-ai-detection.md` (PR) or thread report — **exploration only, no production code**
 - **Depends On:** None
-- **PR / Output:** _TBD_
+- **PR / Output:** [docs/explorations/local-camera-ai-detection.md](docs/explorations/local-camera-ai-detection.md) · [PR #3](https://github.com/boschmateo/bar-club/pull/3) (Verdict: **Conditional Go** — Dead Hang + Pull-up PoC with MediaPipe Pose Landmarker Lite)
 
 #### Original Request
 > [18:06, 1/12/2026] Ru ✌🏼: Exploration only: Local ai detection with the camera. Cheap model that runs locally? Server side might become to expensive
@@ -343,10 +343,10 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
    - Concrete **MVP Proof-of-Concept scope** (e.g., starting with Dead Hang auto-timer + Pull-up rep counter using MediaPipe Pose Landmarker Lite) with estimated effort and risks.
 
 #### Acceptance Criteria
-- [ ] Compares at least 3 client-side inference options with real bundle sizes, iOS Safari compatibility, FPS/latency expectations, and licenses.
-- [ ] Evaluates pull-ups, dead hang, push-ups, and custom-workout extensibility.
-- [ ] Includes privacy, iOS PWA camera constraints, and office-environment failure modes.
-- [ ] Provides a clear Go/No-Go and recommended PoC architecture without modifying production code.
+- [x] Compares at least 3 client-side inference options with real bundle sizes, iOS Safari compatibility, FPS/latency expectations, and licenses.
+- [x] Evaluates pull-ups, dead hang, push-ups, and custom-workout extensibility.
+- [x] Includes privacy, iOS PWA camera constraints, and office-environment failure modes.
+- [x] Provides a clear Go/No-Go and recommended PoC architecture without modifying production code.
 
 ---
 
