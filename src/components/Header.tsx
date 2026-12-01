@@ -6,7 +6,6 @@ import {
   getUserExerciseTarget,
 } from '../lib/stats';
 import {
-  BarLogoIcon,
   CalendarIcon,
   MatrixIcon,
   RefreshIcon,
@@ -73,7 +72,13 @@ export function Header({
             aria-label={`${clubName} home`}
           >
             <span className="brand-mark">
-              <BarLogoIcon size={19} />
+              <img
+                src="/logo-128.png?v=2"
+                alt=""
+                className="brand-logo-img"
+                width={38}
+                height={38}
+              />
             </span>
             <span className="brand-copy">
               <span className="brand-name">{clubName}</span>
