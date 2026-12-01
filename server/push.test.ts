@@ -1,0 +1,170 @@
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { BarClubDb } from './db.ts';
+import { createAppServer } from './app.ts';
+import { PushService, getLocalClockInTimezone, isDueWindow } from './push.ts';
+
+function extractCookie(res: Response): string {
+  const header = res.headers.get('set-cookie') ?? '';
+  return header.split(';')[0] ?? '';
+}
+
+describe('Web Push Reminders & Scheduler', () => {
+  let cleanup: (() => Promise<void>) | null = null;
+
+  afterEach(async () => {
+    if (cleanup) {
+      await cleanup();
+      cleanup = null;
+    }
+  });
+
+  it('persists VAPID keys, handles push subscriptions, sends smart due nudges once, and skips completed slots', async () => {
+    const db = new BarClubDb(':memory:');
+    const sentMessages: Array<{ endpoint: string; payload: { title: string; body: string; tag: string } }> = [];
+
+    const pushService = new PushService(db, async (sub, rawPayload) => {
+      sentMessages.push({
+        endpoint: sub.endpoint,
+        payload: JSON.parse(rawPayload) as { title: string; body: string; tag: string },
+      });
+    });
+
+    const server = createAppServer(db, { pushService });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    cleanup = async () => {
+      pushService.stop();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      db.close();
+    };
+
+    // 1. Public VAPID key is available and persisted in SQLite
+    const cfgRes = await fetch(`${baseUrl}/api/push/config`);
+    expect(cfgRes.status).toBe(200);
+    const cfg = (await cfgRes.json()) as { supported: boolean; vapidPublicKey: string };
+    expect(cfg.supported).toBe(true);
+    expect(cfg.vapidPublicKey.length).toBeGreaterThan(20);
+    expect(db.getAppConfig('vapid_public_key')).toBe(cfg.vapidPublicKey);
+
+    // 2. Register user and subscribe push endpoint
+    const reg = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'roger',
+        password: 'secret-password',
+        name: 'Roger',
+        baselines: { pull_ups: 5, dead_hang: 60, push_ups: 10 },
+      }),
+    });
+    const cookie = extractCookie(reg);
+
+    const subRes = await fetch(`${baseUrl}/api/push/subscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        endpoint: 'https://web.push.apple.com/test-sub-1',
+        keys: { p256dh: 'test-p256dh', auth: 'test-auth' },
+        deviceLabel: 'iPhone Home Screen',
+        timezone: 'Europe/Madrid',
+      }),
+    });
+    expect(subRes.status).toBe(200);
+
+    // 3. Test push works immediately
+    const testRes = await fetch(`${baseUrl}/api/push/test`, {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    });
+    expect(testRes.status).toBe(200);
+    expect(sentMessages).toHaveLength(1);
+    expect(sentMessages[0].payload.title).toContain('Reminders Active');
+
+    // 4. Configure AM=10:30, PM=16:00, Night=21:00 in Europe/Madrid (UTC+1 in Dec)
+    await fetch(`${baseUrl}/api/push/preferences`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        enabled: true,
+        timezone: 'Europe/Madrid',
+        amEnabled: true,
+        amTime: '10:30',
+        pmEnabled: true,
+        pmTime: '16:00',
+        nightEnabled: true,
+        nightTime: '21:00',
+        weekdaysOnly: true,
+      }),
+    });
+
+    // Tuesday 2026-12-01 10:32 Europe/Madrid = 09:32 UTC -> AM reminder should fire
+    const tuesdayAm = new Date('2026-12-01T09:32:00Z');
+    const fired1 = await pushService.evaluateDueReminders(tuesdayAm);
+    expect(fired1).toBe(1);
+    expect(sentMessages).toHaveLength(2);
+    expect(sentMessages[1].payload.title).toContain('Morning Set');
+
+    // Running again 1 minute later must NOT double-send
+    const firedDup = await pushService.evaluateDueReminders(new Date('2026-12-01T09:33:00Z'));
+    expect(firedDup).toBe(0);
+
+    // Log PM complete before 16:00 -> PM reminder at 16:02 Madrid (15:02 UTC) must be skipped!
+    await fetch(`${baseUrl}/api/logs/2026-12-01`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        am: {},
+        pm: { pull_ups: true, dead_hang: true, push_ups: true },
+        night: {},
+      }),
+    });
+    const firedPmSkipped = await pushService.evaluateDueReminders(new Date('2026-12-01T15:02:00Z'));
+    expect(firedPmSkipped).toBe(0);
+
+    // Saturday 2026-12-05 10:32 Madrid (09:32 UTC) -> skipped because weekdaysOnly = true
+    const firedWeekend = await pushService.evaluateDueReminders(new Date('2026-12-05T09:32:00Z'));
+    expect(firedWeekend).toBe(0);
+  });
+
+  it('auto-removes expired 410 Gone push subscriptions', async () => {
+    const db = new BarClubDb(':memory:');
+    const pushService = new PushService(db, async () => {
+      const err = new Error('Gone') as Error & { statusCode: number };
+      err.statusCode = 410;
+      throw err;
+    });
+    const user = db.createUser({
+      username: 'maya',
+      displayName: 'Maya',
+      role: 'Design',
+      color: '#D94B1F',
+      passwordHash: 'scrypt$00$00',
+    });
+    db.upsertPushSubscription({
+      userId: user.id,
+      endpoint: 'https://web.push.apple.com/expired-sub',
+      p256dh: 'k1',
+      auth: 'a1',
+    });
+    expect(db.listUserPushSubscriptions(user.id)).toHaveLength(1);
+
+    const summary = await pushService.sendTestNotification(user);
+    expect(summary.sent).toBe(0);
+    expect(summary.removed).toBe(1);
+    expect(db.listUserPushSubscriptions(user.id)).toHaveLength(0);
+    db.close();
+  });
+
+  it('evaluates local timezone clocks and due windows accurately', () => {
+    const clock = getLocalClockInTimezone(new Date('2026-12-01T09:30:00Z'), 'Europe/Madrid');
+    expect(clock.dateKey).toBe('2026-12-01');
+    expect(clock.hhmm).toBe('10:30');
+    expect(clock.weekday).toBe('Tue');
+    expect(isDueWindow(630, 630, 10)).toBe(true);
+    expect(isDueWindow(639, 630, 10)).toBe(true);
+    expect(isDueWindow(640, 630, 10)).toBe(false);
+    expect(isDueWindow(629, 630, 10)).toBe(false);
+  });
+});

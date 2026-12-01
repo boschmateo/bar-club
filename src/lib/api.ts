@@ -4,6 +4,8 @@ import type {
   DayLog,
   ExerciseIconKind,
   ExerciseUnit,
+  PushStatusResponse,
+  ReminderPreferences,
   SessionPeriod,
 } from '../types';
 
@@ -141,4 +143,48 @@ export function adminDeleteUser(userId: string): Promise<AppState> {
 
 export function exportBoardData(): Promise<unknown> {
   return requestJson('/api/admin/export');
+}
+
+export function fetchPushStatus(): Promise<PushStatusResponse> {
+  return requestJson<PushStatusResponse>('/api/push/status');
+}
+
+export function subscribePush(payload: {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  deviceLabel: string;
+  timezone: string;
+}): Promise<{
+  ok: boolean;
+  preferences: ReminderPreferences;
+  subscriptions: PushStatusResponse['subscriptions'];
+}> {
+  return requestJson('/api/push/subscribe', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function unsubscribePush(endpoint: string): Promise<{
+  ok: boolean;
+  preferences: ReminderPreferences;
+  subscriptions: PushStatusResponse['subscriptions'];
+}> {
+  return requestJson('/api/push/unsubscribe', {
+    method: 'POST',
+    body: JSON.stringify({ endpoint }),
+  });
+}
+
+export function updateReminderPreferences(
+  patch: Partial<ReminderPreferences>,
+): Promise<{ ok: boolean; preferences: ReminderPreferences }> {
+  return requestJson('/api/push/preferences', {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+  });
+}
+
+export function sendTestPush(): Promise<{ ok: boolean; sent: number; failed: number; removed: number }> {
+  return requestJson('/api/push/test', { method: 'POST' });
 }

@@ -17,6 +17,7 @@ import {
   getUserExerciseTarget,
 } from '../lib/stats';
 import { AuthPanel } from './AuthPanel';
+import { RemindersCard } from './RemindersCard';
 import { DownloadIcon, PlusIcon, TrashIcon } from './Icons';
 
 interface AccountSettingsViewProps {
@@ -538,8 +539,10 @@ export function AccountSettingsView({
         </div>
       </section>
 
-      {/* Right column: Exercises, Club Rules, Roster */}
+      {/* Right column: Reminders, Exercises, Club Rules, Roster */}
       <div className="settings-stack">
+        <RemindersCard />
+
         <section className="panel">
           <div className="panel-head">
             <div>

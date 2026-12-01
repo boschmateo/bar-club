@@ -335,3 +335,12 @@ export function MinusIcon({ size = 14, ...props }: IconProps) {
     </svg>
   );
 }
+
+export function BellIcon({ size = 15, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 2h16l-2-2z" />
+      <path d="M10 20a2 2 0 0 0 4 0" />
+    </svg>
+  );
+}

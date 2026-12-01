@@ -117,6 +117,32 @@ export interface TeamTotals {
   todayFullCount: number;
 }
 
+export interface ReminderPreferences {
+  enabled: boolean;
+  timezone: string;
+  amEnabled: boolean;
+  amTime: string;
+  pmEnabled: boolean;
+  pmTime: string;
+  nightEnabled: boolean;
+  nightTime: string;
+  weekdaysOnly: boolean;
+}
+
+export interface PushSubscriptionSummary {
+  endpoint: string;
+  deviceLabel: string;
+  createdAt: string;
+  lastUsedAt: string;
+}
+
+export interface PushStatusResponse {
+  supported: boolean;
+  vapidPublicKey: string | null;
+  preferences: ReminderPreferences;
+  subscriptions: PushSubscriptionSummary[];
+}
+
 export const MEMBER_PALETTE = [
   '#1D5CE0', // Signal Cobalt
   '#D94B1F', // Track Vermilion

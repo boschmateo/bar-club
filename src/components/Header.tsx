@@ -6,6 +6,7 @@ import {
   getUserExerciseTarget,
 } from '../lib/stats';
 import {
+  BellIcon,
   CalendarIcon,
   MatrixIcon,
   RefreshIcon,
@@ -118,7 +119,17 @@ export function Header({
           </button>
 
           {currentUser ? (
-            <div className="user-pill">
+            <>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => onChangeView('account')}
+                aria-label="Phone and desktop reminders"
+                title="Phone & desktop reminders"
+              >
+                <BellIcon size={15} />
+              </button>
+              <div className="user-pill">
               <button
                 type="button"
                 className="user-pill-btn"
@@ -138,6 +149,7 @@ export function Header({
                 Sign out
               </button>
             </div>
+            </>
           ) : (
             <div className="topbar-auth-actions">
               <button

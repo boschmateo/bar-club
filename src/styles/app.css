@@ -3519,3 +3519,113 @@ h3 {
     border-top: 1px solid var(--border-hairline);
   }
 }
+
+/* Push Reminders Card ------------------------------------------------------ */
+.panel-title-with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.rule-badge.is-active-badge {
+  background: var(--emerald-soft);
+  border-color: var(--emerald-border);
+  color: var(--emerald-ink);
+}
+
+.ios-push-note {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--am-soft);
+  border: 1px solid var(--am-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ios-push-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--am-ink);
+}
+
+.push-device-bar {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.push-off-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.85rem;
+}
+
+.push-connected-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--emerald-ink);
+}
+
+.push-device-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.reminder-schedule-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.reminder-slot-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.reminder-slot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+}
+
+.time-input {
+  width: 118px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  padding: 5px 8px;
+}
+
+.reminder-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.tz-badge {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}

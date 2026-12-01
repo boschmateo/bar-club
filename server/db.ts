@@ -69,6 +69,28 @@ export interface InternalUser extends PublicUser {
   passwordHash: string;
 }
 
+export interface PushSubscriptionRecord {
+  endpoint: string;
+  userId: string;
+  p256dh: string;
+  auth: string;
+  deviceLabel: string;
+  createdAt: string;
+  lastUsedAt: string;
+}
+
+export interface ReminderPreferences {
+  enabled: boolean;
+  timezone: string;
+  amEnabled: boolean;
+  amTime: string; // HH:MM
+  pmEnabled: boolean;
+  pmTime: string; // HH:MM
+  nightEnabled: boolean;
+  nightTime: string; // HH:MM
+  weekdaysOnly: boolean;
+}
+
 interface SettingsRow {
   club_name: string;
   schedule: string;
@@ -293,6 +315,45 @@ export class BarClubDb {
       CREATE INDEX IF NOT EXISTS idx_exercise_logs_date ON exercise_logs(date_key);
       CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
       CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+
+      CREATE TABLE IF NOT EXISTS app_config (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS push_subscriptions (
+        endpoint TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        device_label TEXT NOT NULL DEFAULT 'Device',
+        created_at TEXT NOT NULL,
+        last_used_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS reminder_preferences (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        timezone TEXT NOT NULL DEFAULT 'Europe/Madrid',
+        am_enabled INTEGER NOT NULL DEFAULT 1,
+        am_time TEXT NOT NULL DEFAULT '10:30',
+        pm_enabled INTEGER NOT NULL DEFAULT 1,
+        pm_time TEXT NOT NULL DEFAULT '16:00',
+        night_enabled INTEGER NOT NULL DEFAULT 1,
+        night_time TEXT NOT NULL DEFAULT '21:00',
+        weekdays_only INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS reminder_deliveries (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        date_key TEXT NOT NULL,
+        slot TEXT NOT NULL CHECK (slot IN ('am', 'pm', 'night')),
+        sent_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, date_key, slot)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
     `);
 
     const existingSettings = this.db.prepare('SELECT * FROM club_settings WHERE id = 1').get() as
@@ -985,6 +1046,254 @@ export class BarClubDb {
     return this.getUserDayLog(user.id, dateKey);
   }
 
+  // --- App config (VAPID keys, etc.) & Web Push Reminders ---
+
+  getAppConfig(key: string): string | null {
+    const row = this.db
+      .prepare('SELECT value FROM app_config WHERE key = ?')
+      .get(key) as unknown as { value: string } | undefined;
+    return row ? row.value : null;
+  }
+
+  setAppConfig(key: string, value: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO app_config (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(key, value);
+  }
+
+  upsertPushSubscription(input: {
+    userId: string;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    deviceLabel?: string;
+    timezone?: string;
+  }): void {
+    const nowIso = new Date().toISOString();
+    const label = (input.deviceLabel ?? 'Device').trim().slice(0, 60) || 'Device';
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, device_label, created_at, last_used_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(endpoint) DO UPDATE SET
+             user_id = excluded.user_id,
+             p256dh = excluded.p256dh,
+             auth = excluded.auth,
+             device_label = excluded.device_label,
+             last_used_at = excluded.last_used_at`,
+        )
+        .run(input.endpoint, input.userId, input.p256dh, input.auth, label, nowIso, nowIso);
+
+      // Ensure reminder_preferences row exists for this user with detected timezone
+      const existingPrefs = this.db
+        .prepare('SELECT user_id FROM reminder_preferences WHERE user_id = ?')
+        .get(input.userId);
+      if (!existingPrefs) {
+        const tz = sanitizeTimezone(input.timezone ?? 'Europe/Madrid');
+        this.db
+          .prepare(
+            `INSERT INTO reminder_preferences
+              (user_id, enabled, timezone, am_enabled, am_time, pm_enabled, pm_time, night_enabled, night_time, weekdays_only, updated_at)
+             VALUES (?, 1, ?, 1, '10:30', 1, '16:00', 1, '21:00', 1, ?)`,
+          )
+          .run(input.userId, tz, nowIso);
+      }
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  deletePushSubscription(userId: string, endpoint: string): boolean {
+    const res = this.db
+      .prepare('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?')
+      .run(userId, endpoint);
+    return res.changes > 0;
+  }
+
+  touchPushSubscription(endpoint: string): void {
+    this.db
+      .prepare('UPDATE push_subscriptions SET last_used_at = ? WHERE endpoint = ?')
+      .run(new Date().toISOString(), endpoint);
+  }
+
+  listUserPushSubscriptions(userId: string): PushSubscriptionRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT endpoint, user_id, p256dh, auth, device_label, created_at, last_used_at
+         FROM push_subscriptions
+         WHERE user_id = ?
+         ORDER BY created_at DESC`,
+      )
+      .all(userId) as unknown as Array<{
+      endpoint: string;
+      user_id: string;
+      p256dh: string;
+      auth: string;
+      device_label: string;
+      created_at: string;
+      last_used_at: string;
+    }>;
+
+    return rows.map((r) => ({
+      endpoint: r.endpoint,
+      userId: r.user_id,
+      p256dh: r.p256dh,
+      auth: r.auth,
+      deviceLabel: r.device_label,
+      createdAt: r.created_at,
+      lastUsedAt: r.last_used_at,
+    }));
+  }
+
+  listUsersWithPushSubscriptions(): PublicUser[] {
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT u.id, u.username, u.display_name, u.role, u.color, u.is_admin, u.joined_at
+         FROM users u
+         JOIN push_subscriptions ps ON ps.user_id = u.id`,
+      )
+      .all() as unknown as Array<Omit<UserRow, 'password_hash'>>;
+
+    const targetMap = this.getAllUserTargetsMap();
+    return rows.map((row) => ({
+      id: row.id,
+      username: row.username,
+      name: row.display_name,
+      role: row.role,
+      color: row.color,
+      isAdmin: row.is_admin === 1,
+      joinedAt: row.joined_at,
+      targets: targetMap.get(row.id) ?? {},
+    }));
+  }
+
+  getReminderPreferences(userId: string): ReminderPreferences {
+    const row = this.db
+      .prepare('SELECT * FROM reminder_preferences WHERE user_id = ?')
+      .get(userId) as unknown as
+      | {
+          enabled: number;
+          timezone: string;
+          am_enabled: number;
+          am_time: string;
+          pm_enabled: number;
+          pm_time: string;
+          night_enabled: number;
+          night_time: string;
+          weekdays_only: number;
+        }
+      | undefined;
+
+    if (!row) {
+      return {
+        enabled: true,
+        timezone: 'Europe/Madrid',
+        amEnabled: true,
+        amTime: '10:30',
+        pmEnabled: true,
+        pmTime: '16:00',
+        nightEnabled: true,
+        nightTime: '21:00',
+        weekdaysOnly: true,
+      };
+    }
+
+    return {
+      enabled: row.enabled === 1,
+      timezone: row.timezone,
+      amEnabled: row.am_enabled === 1,
+      amTime: row.am_time,
+      pmEnabled: row.pm_enabled === 1,
+      pmTime: row.pm_time,
+      nightEnabled: row.night_enabled === 1,
+      nightTime: row.night_time,
+      weekdaysOnly: row.weekdays_only === 1,
+    };
+  }
+
+  upsertReminderPreferences(
+    userId: string,
+    patch: Partial<ReminderPreferences>,
+  ): ReminderPreferences {
+    const current = this.getReminderPreferences(userId);
+    const next: ReminderPreferences = {
+      enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : current.enabled,
+      timezone:
+        typeof patch.timezone === 'string' && patch.timezone.trim()
+          ? sanitizeTimezone(patch.timezone)
+          : current.timezone,
+      amEnabled: patch.amEnabled !== undefined ? Boolean(patch.amEnabled) : current.amEnabled,
+      amTime: sanitizeHhMm(patch.amTime, current.amTime),
+      pmEnabled: patch.pmEnabled !== undefined ? Boolean(patch.pmEnabled) : current.pmEnabled,
+      pmTime: sanitizeHhMm(patch.pmTime, current.pmTime),
+      nightEnabled:
+        patch.nightEnabled !== undefined ? Boolean(patch.nightEnabled) : current.nightEnabled,
+      nightTime: sanitizeHhMm(patch.nightTime, current.nightTime),
+      weekdaysOnly:
+        patch.weekdaysOnly !== undefined ? Boolean(patch.weekdaysOnly) : current.weekdaysOnly,
+    };
+
+    this.db
+      .prepare(
+        `INSERT INTO reminder_preferences
+          (user_id, enabled, timezone, am_enabled, am_time, pm_enabled, pm_time, night_enabled, night_time, weekdays_only, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           enabled = excluded.enabled,
+           timezone = excluded.timezone,
+           am_enabled = excluded.am_enabled,
+           am_time = excluded.am_time,
+           pm_enabled = excluded.pm_enabled,
+           pm_time = excluded.pm_time,
+           night_enabled = excluded.night_enabled,
+           night_time = excluded.night_time,
+           weekdays_only = excluded.weekdays_only,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        userId,
+        next.enabled ? 1 : 0,
+        next.timezone,
+        next.amEnabled ? 1 : 0,
+        next.amTime,
+        next.pmEnabled ? 1 : 0,
+        next.pmTime,
+        next.nightEnabled ? 1 : 0,
+        next.nightTime,
+        next.weekdaysOnly ? 1 : 0,
+        new Date().toISOString(),
+      );
+
+    return next;
+  }
+
+  hasReminderBeenSent(userId: string, dateKey: string, slot: SessionPeriod): boolean {
+    const row = this.db
+      .prepare(
+        'SELECT 1 AS found FROM reminder_deliveries WHERE user_id = ? AND date_key = ? AND slot = ?',
+      )
+      .get(userId, dateKey, slot);
+    return Boolean(row);
+  }
+
+  recordReminderSent(userId: string, dateKey: string, slot: SessionPeriod): void {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO reminder_deliveries (user_id, date_key, slot, sent_at)
+         VALUES (?, ?, ?, ?)`,
+      )
+      .run(userId, dateKey, slot, new Date().toISOString());
+  }
+
   private mapInternalUser(row: UserRow): InternalUser {
     return {
       id: row.id,
@@ -1030,4 +1339,20 @@ function mapExerciseRow(row: ExerciseRow): ExerciseDefinition {
 function clampInt(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+function sanitizeHhMm(value: string | undefined, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  return /^([01]\d|2[0-3]):([0-5]\d)$/.test(trimmed) ? trimmed : fallback;
+}
+
+function sanitizeTimezone(tz: string): string {
+  const trimmed = tz.trim().slice(0, 64);
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: trimmed }).format(new Date());
+    return trimmed;
+  } catch {
+    return 'Europe/Madrid';
+  }
 }

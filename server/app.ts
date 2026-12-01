@@ -25,6 +25,7 @@ import type {
   StreakSchedule,
 } from './db.ts';
 import { SESSION_PERIODS, getLocalTodayKey } from './db.ts';
+import type { PushService } from './push.ts';
 
 const ALLOWED_COLORS = new Set([
   '#1D5CE0',
@@ -56,6 +57,7 @@ const MAX_BODY_BYTES = 64 * 1024;
 export interface AppServerOptions {
   staticDir?: string;
   cookieSecure?: boolean;
+  pushService?: PushService;
 }
 
 function sendJson(
@@ -168,6 +170,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
   const authLimiter = new RateLimiter(25, 15 * 60 * 1000);
   const staticDir = options.staticDir ? path.resolve(options.staticDir) : null;
   const forcedSecure = options.cookieSecure ?? process.env.COOKIE_SECURE === 'true';
+  const pushService = options.pushService ?? null;
 
   return http.createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -524,6 +527,141 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         return;
       }
 
+      // --- Web Push Reminder endpoints ---
+      if (pathname === '/api/push/config' && method === 'GET') {
+        sendJson(res, 200, {
+          supported: Boolean(pushService),
+          vapidPublicKey: pushService ? pushService.getPublicKey() : null,
+        });
+        return;
+      }
+
+      if (pathname === '/api/push/status' && method === 'GET') {
+        if (!currentUser) {
+          sendJson(res, 401, { error: 'Please sign in first.' });
+          return;
+        }
+        const subs = db.listUserPushSubscriptions(currentUser.id).map((s) => ({
+          endpoint: s.endpoint,
+          deviceLabel: s.deviceLabel,
+          createdAt: s.createdAt,
+          lastUsedAt: s.lastUsedAt,
+        }));
+        sendJson(res, 200, {
+          supported: Boolean(pushService),
+          vapidPublicKey: pushService ? pushService.getPublicKey() : null,
+          preferences: db.getReminderPreferences(currentUser.id),
+          subscriptions: subs,
+        });
+        return;
+      }
+
+      if (pathname === '/api/push/subscribe' && method === 'POST') {
+        if (!currentUser) {
+          sendJson(res, 401, { error: 'Please sign in first.' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const endpoint = String(body.endpoint ?? '').trim();
+        const keys = (body.keys ?? {}) as Record<string, unknown>;
+        const p256dh = String(keys.p256dh ?? '').trim();
+        const auth = String(keys.auth ?? '').trim();
+        if (!endpoint.startsWith('https://') || !p256dh || !auth) {
+          sendJson(res, 400, { error: 'Invalid Web Push subscription payload.' });
+          return;
+        }
+
+        db.upsertPushSubscription({
+          userId: currentUser.id,
+          endpoint,
+          p256dh,
+          auth,
+          deviceLabel: typeof body.deviceLabel === 'string' ? body.deviceLabel : undefined,
+          timezone: typeof body.timezone === 'string' ? body.timezone : undefined,
+        });
+
+        const subs = db.listUserPushSubscriptions(currentUser.id).map((s) => ({
+          endpoint: s.endpoint,
+          deviceLabel: s.deviceLabel,
+          createdAt: s.createdAt,
+          lastUsedAt: s.lastUsedAt,
+        }));
+        sendJson(res, 200, {
+          ok: true,
+          preferences: db.getReminderPreferences(currentUser.id),
+          subscriptions: subs,
+        });
+        return;
+      }
+
+      if (pathname === '/api/push/unsubscribe' && method === 'POST') {
+        if (!currentUser) {
+          sendJson(res, 401, { error: 'Please sign in first.' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const endpoint = String(body.endpoint ?? '').trim();
+        if (endpoint) {
+          db.deletePushSubscription(currentUser.id, endpoint);
+        }
+        const subs = db.listUserPushSubscriptions(currentUser.id).map((s) => ({
+          endpoint: s.endpoint,
+          deviceLabel: s.deviceLabel,
+          createdAt: s.createdAt,
+          lastUsedAt: s.lastUsedAt,
+        }));
+        sendJson(res, 200, {
+          ok: true,
+          preferences: db.getReminderPreferences(currentUser.id),
+          subscriptions: subs,
+        });
+        return;
+      }
+
+      if (pathname === '/api/push/preferences' && method === 'PUT') {
+        if (!currentUser) {
+          sendJson(res, 401, { error: 'Please sign in first.' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const updated = db.upsertReminderPreferences(currentUser.id, {
+          enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+          timezone: typeof body.timezone === 'string' ? body.timezone : undefined,
+          amEnabled: typeof body.amEnabled === 'boolean' ? body.amEnabled : undefined,
+          amTime: typeof body.amTime === 'string' ? body.amTime : undefined,
+          pmEnabled: typeof body.pmEnabled === 'boolean' ? body.pmEnabled : undefined,
+          pmTime: typeof body.pmTime === 'string' ? body.pmTime : undefined,
+          nightEnabled: typeof body.nightEnabled === 'boolean' ? body.nightEnabled : undefined,
+          nightTime: typeof body.nightTime === 'string' ? body.nightTime : undefined,
+          weekdaysOnly: typeof body.weekdaysOnly === 'boolean' ? body.weekdaysOnly : undefined,
+        });
+        sendJson(res, 200, { ok: true, preferences: updated });
+        return;
+      }
+
+      if (pathname === '/api/push/test' && method === 'POST') {
+        if (!currentUser) {
+          sendJson(res, 401, { error: 'Please sign in first.' });
+          return;
+        }
+        if (!pushService) {
+          sendJson(res, 503, { error: 'Push service is not configured on this server.' });
+          return;
+        }
+        const result = await pushService.sendTestNotification(currentUser);
+        if (result.sent === 0) {
+          sendJson(res, 400, {
+            error:
+              result.removed > 0
+                ? 'Your saved device subscription expired and was removed. Tap Enable Reminders again.'
+                : 'No active push devices registered for your account yet.',
+          });
+          return;
+        }
+        sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+
       if (pathname.startsWith('/api/')) {
         sendJson(res, 404, { error: 'API route not found.' });
         return;
@@ -579,12 +717,16 @@ async function serveStatic(
     const ext = path.extname(candidate).toLowerCase();
     const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
     const isImmutableAsset = pathname.startsWith('/assets/');
-    res.writeHead(200, {
+    const headers: Record<string, string> = {
       'Content-Type': contentType,
       'Cache-Control': isImmutableAsset
         ? 'public, max-age=31536000, immutable'
         : 'no-cache',
-    });
+    };
+    if (pathname === '/sw.js') {
+      headers['Service-Worker-Allowed'] = '/';
+    }
+    res.writeHead(200, headers);
     res.end(headOnly ? undefined : data);
   } catch {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
