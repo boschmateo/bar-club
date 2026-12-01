@@ -29,13 +29,29 @@ server.listen(PORT, HOST, () => {
   pushService.startScheduler(30_000);
 });
 
+let shuttingDown = false;
+
 function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.log(`[spbaroffice] received ${signal}, shutting down...`);
   pushService.stop();
+
+  const forceTimer = setTimeout(() => {
+    console.error('[spbaroffice] graceful shutdown timed out, checkpointing SQLite and exiting');
+    db.close();
+    process.exit(1);
+  }, 8_000);
+  forceTimer.unref();
+
   server.close(() => {
+    clearTimeout(forceTimer);
     db.close();
     process.exit(0);
   });
+  // Close idle keep-alive sockets (e.g. Caddy reverse-proxy pool) immediately
+  // so graceful shutdown completes promptly and checkpoints SQLite WAL.
+  server.closeIdleConnections?.();
 }
 
 process.on('SIGINT', () => shutdown('SIGINT'));

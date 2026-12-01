@@ -24,7 +24,15 @@ import type {
   StreakRule,
   StreakSchedule,
 } from './db.ts';
-import { SESSION_PERIODS, getLocalTodayKey, isExerciseIconKind } from './db.ts';
+import {
+  DEFAULT_CLUB_TIMEZONE,
+  SESSION_PERIODS,
+  getDateKeyInTimezone,
+  isExerciseIconKind,
+  isValidDateKey,
+  isValidTimezone,
+  shiftDateKey,
+} from './db.ts';
 import type { PushService } from './push.ts';
 
 const ALLOWED_COLORS = new Set([
@@ -51,13 +59,13 @@ const MIME_TYPES: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_BODY_BYTES = 64 * 1024;
 
 export interface AppServerOptions {
   staticDir?: string;
   cookieSecure?: boolean;
   pushService?: PushService;
+  now?: () => Date;
 }
 
 function sendJson(
@@ -69,7 +77,9 @@ function sendJson(
   const payload = JSON.stringify(body);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
+    'Cache-Control': 'no-store, no-cache, private',
+    Pragma: 'no-cache',
+    Vary: 'Cookie',
     ...extraHeaders,
   });
   res.end(payload);
@@ -193,6 +203,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
   const staticDir = options.staticDir ? path.resolve(options.staticDir) : null;
   const forcedSecure = options.cookieSecure ?? process.env.COOKIE_SECURE === 'true';
   const pushService = options.pushService ?? null;
+  const getNow = options.now ?? (() => new Date());
 
   return http.createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -202,12 +213,36 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
     const method = req.method ?? 'GET';
     const url = new URL(req.url ?? '/', 'http://localhost');
     const pathname = url.pathname;
+    const requestNow = getNow();
 
     const cookies = parseCookies(req.headers.cookie);
     const rawToken = cookies[SESSION_COOKIE_NAME];
     const tokenHash = rawToken ? hashSessionToken(rawToken) : null;
-    const currentUser = tokenHash ? db.getSessionUser(tokenHash) : null;
+    const session = tokenHash ? db.getSession(tokenHash, requestNow) : null;
+    const currentUser = session?.user ?? null;
     const secureCookie = isSecureRequest(req, forcedSecure);
+
+    const sendApiJson = (
+      status: number,
+      body: unknown,
+      extraHeaders: Record<string, string> = {},
+    ): void => {
+      const headers: Record<string, string> = { ...extraHeaders };
+      if (
+        !('Set-Cookie' in headers) &&
+        session &&
+        rawToken &&
+        (session.refreshed || (pathname === '/api/board' && method === 'GET'))
+      ) {
+        headers['Set-Cookie'] = buildSessionCookie(
+          rawToken,
+          secureCookie,
+          session.expiresAt,
+          requestNow.getTime(),
+        );
+      }
+      sendJson(res, status, body, headers);
+    };
 
     try {
       if (pathname === '/api/health' && method === 'GET') {
@@ -221,7 +256,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
       }
 
       if (pathname === '/api/board' && method === 'GET') {
-        sendJson(res, 200, buildBoardPayload(db, currentUser));
+        sendApiJson(200, buildBoardPayload(db, currentUser));
         return;
       }
 
@@ -296,11 +331,16 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           throw err;
         }
 
-        const session = generateSessionToken();
-        db.createSession(created.id, session.tokenHash);
+        const newSession = generateSessionToken();
+        const expiresAt = db.createSession(created.id, newSession.tokenHash, requestNow);
 
-        sendJson(res, 201, buildBoardPayload(db, created), {
-          'Set-Cookie': buildSessionCookie(session.token, secureCookie),
+        sendApiJson(201, buildBoardPayload(db, created), {
+          'Set-Cookie': buildSessionCookie(
+            newSession.token,
+            secureCookie,
+            expiresAt,
+            requestNow.getTime(),
+          ),
         });
         return;
       }
@@ -322,9 +362,9 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           return;
         }
 
-        db.pruneExpiredSessions();
-        const session = generateSessionToken();
-        db.createSession(user.id, session.tokenHash);
+        db.pruneExpiredSessions(requestNow);
+        const newSession = generateSessionToken();
+        const expiresAt = db.createSession(user.id, newSession.tokenHash, requestNow);
 
         const publicUser: PublicUser = {
           id: user.id,
@@ -338,8 +378,13 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           hiddenExerciseIds: user.hiddenExerciseIds,
         };
 
-        sendJson(res, 200, buildBoardPayload(db, publicUser), {
-          'Set-Cookie': buildSessionCookie(session.token, secureCookie),
+        sendApiJson(200, buildBoardPayload(db, publicUser), {
+          'Set-Cookie': buildSessionCookie(
+            newSession.token,
+            secureCookie,
+            expiresAt,
+            requestNow.getTime(),
+          ),
         });
         return;
       }
@@ -377,12 +422,12 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           const currentPassword = String(body.currentPassword ?? '');
           const internal = db.getUserById(currentUser.id);
           if (!internal || !verifyPassword(currentPassword, internal.passwordHash)) {
-            sendJson(res, 400, { error: 'Current password is incorrect.' });
+            sendApiJson(400, { error: 'Current password is incorrect.' });
             return;
           }
           const passErr = validatePassword(body.newPassword);
           if (passErr) {
-            sendJson(res, 400, { error: passErr });
+            sendApiJson(400, { error: passErr });
             return;
           }
           nextPasswordHash = hashPassword(body.newPassword);
@@ -397,11 +442,11 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
             baselines,
             hiddenExerciseIds,
           });
-          sendJson(res, 200, buildBoardPayload(db, updated));
+          sendApiJson(200, buildBoardPayload(db, updated));
         } catch (err) {
           if (err instanceof Error && err.message.startsWith('MIN_VISIBLE_EXERCISES:')) {
             const minCount = Number(err.message.split(':')[1]) || 3;
-            sendJson(res, 400, {
+            sendApiJson(400, {
               error: `Keep at least ${minCount} active ${minCount === 1 ? 'workout' : 'workouts'} visible.`,
             });
             return;
@@ -418,14 +463,27 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           return;
         }
         const dateKey = logMatch[1];
-        if (!DATE_KEY_RE.test(dateKey)) {
-          sendJson(res, 400, { error: 'Invalid date key.' });
+        if (!isValidDateKey(dateKey)) {
+          sendApiJson(400, { error: 'Invalid date key.' });
           return;
         }
-        const maxDate = new Date();
-        maxDate.setDate(maxDate.getDate() + 1);
-        if (dateKey > getLocalTodayKey(maxDate)) {
-          sendJson(res, 400, { error: 'Cannot log future dates.' });
+
+        const rawHeaderTz = req.headers['x-timezone'];
+        const clientTz =
+          typeof rawHeaderTz === 'string' && isValidTimezone(rawHeaderTz)
+            ? rawHeaderTz.trim()
+            : null;
+        const effectiveTz =
+          clientTz ?? db.getUserSavedTimezone(currentUser.id) ?? DEFAULT_CLUB_TIMEZONE;
+        const todayKey = getDateKeyInTimezone(requestNow, effectiveTz);
+        const minEditableKey = shiftDateKey(todayKey, -1);
+
+        if (dateKey > todayKey) {
+          sendApiJson(400, { error: 'Cannot log future dates.' });
+          return;
+        }
+        if (dateKey < minEditableKey) {
+          sendApiJson(400, { error: 'You can only edit logs for today and yesterday.' });
           return;
         }
 
@@ -436,19 +494,19 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         }
 
         const saved = db.replaceUserDayLog(currentUser, dateKey, slotsPayload);
-        sendJson(res, 200, { ok: true, dateKey, dayLog: saved });
+        sendApiJson(200, { ok: true, dateKey, dayLog: saved });
         return;
       }
 
       if (pathname === '/api/exercises' && method === 'POST') {
         if (!currentUser?.isAdmin) {
-          sendJson(res, 403, { error: 'Only the club admin can add exercises.' });
+          sendApiJson(403, { error: 'Only the club admin can add exercises.' });
           return;
         }
         const body = await readJsonBody(req);
         const name = String(body.name ?? '').trim();
         if (!name || name.length > 32) {
-          sendJson(res, 400, { error: 'Exercise name must be 1 to 32 characters.' });
+          sendApiJson(400, { error: 'Exercise name must be 1 to 32 characters.' });
           return;
         }
         const unit: ExerciseUnit = body.unit === 'seconds' ? 'seconds' : 'reps';
@@ -463,15 +521,15 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           : undefined;
 
         db.createExercise({ name, unit, defaultBaseline, weeklyIncrement, icon });
-        const freshUser = db.getSessionUser(tokenHash!);
-        sendJson(res, 201, buildBoardPayload(db, freshUser));
+        const freshUser = db.getSessionUser(tokenHash!, requestNow);
+        sendApiJson(201, buildBoardPayload(db, freshUser));
         return;
       }
 
       const exerciseMatch = pathname.match(/^\/api\/exercises\/([^/]+)$/);
       if (exerciseMatch && method === 'PATCH') {
         if (!currentUser?.isAdmin) {
-          sendJson(res, 403, { error: 'Only the club admin can update exercises.' });
+          sendApiJson(403, { error: 'Only the club admin can update exercises.' });
           return;
         }
         const exId = decodeURIComponent(exerciseMatch[1]);
@@ -507,14 +565,14 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
             active: typeof body.active === 'boolean' ? body.active : undefined,
           });
           if (!updated) {
-            sendJson(res, 404, { error: 'Exercise not found.' });
+            sendApiJson(404, { error: 'Exercise not found.' });
             return;
           }
-          const freshUser = db.getSessionUser(tokenHash!);
-          sendJson(res, 200, buildBoardPayload(db, freshUser));
+          const freshUser = db.getSessionUser(tokenHash!, requestNow);
+          sendApiJson(200, buildBoardPayload(db, freshUser));
         } catch (err) {
           if (err instanceof Error && err.message === 'LAST_ACTIVE_EXERCISE') {
-            sendJson(res, 400, { error: 'Keep at least one active exercise in the routine.' });
+            sendApiJson(400, { error: 'Keep at least one active exercise in the routine.' });
             return;
           }
           throw err;
@@ -528,7 +586,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           return;
         }
         if (!currentUser.isAdmin) {
-          sendJson(res, 403, { error: 'Only the club admin can change club rules.' });
+          sendApiJson(403, { error: 'Only the club admin can change club rules.' });
           return;
         }
         const body = await readJsonBody(req);
@@ -554,14 +612,14 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           requiredExercisesPerSession,
           inviteCode: typeof body.inviteCode === 'string' ? body.inviteCode : undefined,
         });
-        sendJson(res, 200, buildBoardPayload(db, currentUser));
+        sendApiJson(200, buildBoardPayload(db, currentUser));
         return;
       }
 
       const resetMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)\/reset-password$/);
       if (resetMatch && method === 'POST') {
         if (!currentUser?.isAdmin) {
-          sendJson(res, 403, { error: 'Admin access required.' });
+          sendApiJson(403, { error: 'Admin access required.' });
           return;
         }
         const targetId = decodeURIComponent(resetMatch[1]);
@@ -569,35 +627,35 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         const newPassword = String(body.newPassword ?? '');
         const passErr = validatePassword(newPassword);
         if (passErr) {
-          sendJson(res, 400, { error: passErr });
+          sendApiJson(400, { error: passErr });
           return;
         }
         const updated = db.resetUserPassword(targetId, hashPassword(newPassword));
         if (!updated) {
-          sendJson(res, 404, { error: 'User not found.' });
+          sendApiJson(404, { error: 'User not found.' });
           return;
         }
-        sendJson(res, 200, { ok: true });
+        sendApiJson(200, { ok: true });
         return;
       }
 
       const deleteUserMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)$/);
       if (deleteUserMatch && method === 'DELETE') {
         if (!currentUser?.isAdmin) {
-          sendJson(res, 403, { error: 'Admin access required.' });
+          sendApiJson(403, { error: 'Admin access required.' });
           return;
         }
         const targetId = decodeURIComponent(deleteUserMatch[1]);
         if (targetId === currentUser.id) {
-          sendJson(res, 400, { error: 'Admin cannot delete their own active account.' });
+          sendApiJson(400, { error: 'Admin cannot delete their own active account.' });
           return;
         }
         const removed = db.deleteUser(targetId);
         if (!removed) {
-          sendJson(res, 404, { error: 'User not found.' });
+          sendApiJson(404, { error: 'User not found.' });
           return;
         }
-        sendJson(res, 200, buildBoardPayload(db, currentUser));
+        sendApiJson(200, buildBoardPayload(db, currentUser));
         return;
       }
 
@@ -607,11 +665,11 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           return;
         }
         if (!currentUser.isAdmin) {
-          sendJson(res, 403, { error: 'Admin access required.' });
+          sendApiJson(403, { error: 'Admin access required.' });
           return;
         }
-        sendJson(res, 200, {
-          exportedAt: new Date().toISOString(),
+        sendApiJson(200, {
+          exportedAt: requestNow.toISOString(),
           settings: db.getSettings(false),
           exercises: db.listExercises(true),
           members: db.listPublicUsers(),
@@ -622,7 +680,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
 
       // --- Web Push Reminder endpoints ---
       if (pathname === '/api/push/config' && method === 'GET') {
-        sendJson(res, 200, {
+        sendApiJson(200, {
           supported: Boolean(pushService),
           vapidPublicKey: pushService ? pushService.getPublicKey() : null,
         });
@@ -640,7 +698,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           createdAt: s.createdAt,
           lastUsedAt: s.lastUsedAt,
         }));
-        sendJson(res, 200, {
+        sendApiJson(200, {
           supported: Boolean(pushService),
           vapidPublicKey: pushService ? pushService.getPublicKey() : null,
           preferences: db.getReminderPreferences(currentUser.id),
@@ -660,7 +718,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         const p256dh = String(keys.p256dh ?? '').trim();
         const auth = String(keys.auth ?? '').trim();
         if (!endpoint.startsWith('https://') || !p256dh || !auth) {
-          sendJson(res, 400, { error: 'Invalid Web Push subscription payload.' });
+          sendApiJson(400, { error: 'Invalid Web Push subscription payload.' });
           return;
         }
 
@@ -679,7 +737,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           createdAt: s.createdAt,
           lastUsedAt: s.lastUsedAt,
         }));
-        sendJson(res, 200, {
+        sendApiJson(200, {
           ok: true,
           preferences: db.getReminderPreferences(currentUser.id),
           subscriptions: subs,
@@ -703,7 +761,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           createdAt: s.createdAt,
           lastUsedAt: s.lastUsedAt,
         }));
-        sendJson(res, 200, {
+        sendApiJson(200, {
           ok: true,
           preferences: db.getReminderPreferences(currentUser.id),
           subscriptions: subs,
@@ -728,7 +786,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           nightTime: typeof body.nightTime === 'string' ? body.nightTime : undefined,
           weekdaysOnly: typeof body.weekdaysOnly === 'boolean' ? body.weekdaysOnly : undefined,
         });
-        sendJson(res, 200, { ok: true, preferences: updated });
+        sendApiJson(200, { ok: true, preferences: updated });
         return;
       }
 
@@ -738,12 +796,12 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           return;
         }
         if (!pushService) {
-          sendJson(res, 503, { error: 'Push service is not configured on this server.' });
+          sendApiJson(503, { error: 'Push service is not configured on this server.' });
           return;
         }
         const result = await pushService.sendTestNotification(currentUser);
         if (result.sent === 0) {
-          sendJson(res, 400, {
+          sendApiJson(400, {
             error:
               result.removed > 0
                 ? 'Your saved device subscription expired and was removed. Tap Enable Reminders again.'
@@ -751,7 +809,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           });
           return;
         }
-        sendJson(res, 200, { ok: true, ...result });
+        sendApiJson(200, { ok: true, ...result });
         return;
       }
 

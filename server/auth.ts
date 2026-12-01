@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 export const SESSION_COOKIE_NAME = 'bar_club_session';
 export const SESSION_TTL_DAYS = 30;
 export const SESSION_TTL_SECONDS = SESSION_TTL_DAYS * 24 * 60 * 60;
+/** Re-extend sliding sessions once at least 1 day has elapsed (< 29 days remaining). */
+export const SESSION_REFRESH_THRESHOLD_DAYS = 29;
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -53,13 +55,30 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
   return cookies;
 }
 
-export function buildSessionCookie(token: string, secure: boolean): string {
+export function buildSessionCookie(
+  token: string,
+  secure: boolean,
+  expiresAt?: Date | string,
+  nowMs: number = Date.now(),
+): string {
+  const expiresDate =
+    expiresAt !== undefined
+      ? expiresAt instanceof Date
+        ? expiresAt
+        : new Date(expiresAt)
+      : new Date(nowMs + SESSION_TTL_SECONDS * 1000);
+  const validExpires = Number.isNaN(expiresDate.getTime())
+    ? new Date(nowMs + SESSION_TTL_SECONDS * 1000)
+    : expiresDate;
+  const maxAge = Math.max(0, Math.floor((validExpires.getTime() - nowMs) / 1000));
+
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
-    `Max-Age=${SESSION_TTL_SECONDS}`,
+    `Max-Age=${maxAge}`,
+    `Expires=${validExpires.toUTCString()}`,
   ];
   if (secure) parts.push('Secure');
   return parts.join('; ');
@@ -72,6 +91,7 @@ export function buildClearSessionCookie(secure: boolean): string {
     'HttpOnly',
     'SameSite=Lax',
     'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
   ];
   if (secure) parts.push('Secure');
   return parts.join('; ');

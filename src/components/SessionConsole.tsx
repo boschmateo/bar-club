@@ -7,7 +7,13 @@ import type {
   SessionPeriod,
 } from '../types';
 import { SESSION_PERIODS } from '../types';
-import { addDays, formatLongDate, isWeekendKey } from '../lib/dates';
+import {
+  addDays,
+  formatLongDate,
+  isEditableDate,
+  isLockedPastDate,
+  isWeekendKey,
+} from '../lib/dates';
 import { triggerHaptic } from '../lib/audio';
 import {
   formatExerciseAmount,
@@ -26,6 +32,7 @@ import {
   ChevronRightIcon,
   ExerciseGlyph,
   FlameIcon,
+  LockIcon,
   MoonNightIcon,
   SunAmIcon,
   SunsetPmIcon,
@@ -88,8 +95,15 @@ export function SessionConsole({
 
   const isToday = selectedDate === todayKey;
   const isFuture = selectedDate > todayKey;
+  const isLockedPast = isLockedPastDate(selectedDate, todayKey);
+  const dateEditable = isEditableDate(selectedDate, todayKey);
   const weekend = isWeekendKey(selectedDate);
-  const canEdit = Boolean(currentUser) && !isFuture;
+  const canEdit = Boolean(currentUser) && dateEditable;
+  const lockTooltip = isLockedPast
+    ? 'Locked — you can only edit logs for today and yesterday.'
+    : isFuture
+      ? 'Cannot log future dates.'
+      : undefined;
 
   const slotStatuses = {
     am: getSlotStatus(dayLog.am, activeExercises, requiredExercisesPerSession),
@@ -216,13 +230,19 @@ export function SessionConsole({
 
           <button
             type="button"
-            className={`session-master-btn is-${period} ${status.done ? 'is-checked' : ''}`}
+            className={`session-master-btn is-${period} ${status.done ? 'is-checked' : ''} ${isLockedPast ? 'is-locked' : ''}`}
             onClick={() => (currentUser ? onToggleWholeSession(period) : onOpenAuth('register'))}
-            disabled={isFuture}
-            title={masterTitle}
+            disabled={!dateEditable}
+            title={lockTooltip ?? masterTitle}
           >
-            <CheckIcon size={13} />
-            <span>{masterLabel}</span>
+            {isLockedPast ? <LockIcon size={12} /> : <CheckIcon size={13} />}
+            <span>
+              {isLockedPast
+                ? status.done
+                  ? `${short} Done`
+                  : 'Locked'
+                : masterLabel}
+            </span>
           </button>
         </div>
 
@@ -242,7 +262,8 @@ export function SessionConsole({
                 onClick={() =>
                   currentUser ? onToggleExercise(period, ex.id) : onOpenAuth('register')
                 }
-                disabled={isFuture}
+                disabled={!dateEditable}
+                title={lockTooltip}
                 aria-pressed={checked}
               >
                 <span className="exercise-check">
@@ -254,7 +275,11 @@ export function SessionConsole({
                 </span>
                 <span className="exercise-state">
                   {!currentUser
-                    ? 'Join to log'
+                    ? checked
+                      ? 'Done'
+                      : dateEditable
+                        ? 'Join to log'
+                        : ''
                     : checked
                       ? isHiddenExercise
                         ? 'Done · Hidden'
@@ -284,7 +309,7 @@ export function SessionConsole({
   return (
     <section
       id="session-console"
-      className="panel console-panel"
+      className={`panel console-panel ${isLockedPast ? 'is-locked-date' : ''}`}
       aria-label="Daily session check-in"
     >
       <div className="console-header">
@@ -292,7 +317,14 @@ export function SessionConsole({
           <div className="console-title-row">
             <h1>{formatLongDate(selectedDate)}</h1>
             {isToday && <span className="status-tag is-today">Today</span>}
-            {!isToday && !isFuture && <span className="status-tag is-past">Backfill</span>}
+            {!isToday && dateEditable && <span className="status-tag is-past">Backfill</span>}
+            {isLockedPast && (
+              <span className="status-tag is-locked" title={lockTooltip}>
+                <LockIcon size={11} />
+                <span>Locked · Read-only</span>
+              </span>
+            )}
+            {isFuture && <span className="status-tag is-locked">Upcoming</span>}
             {weekend && <span className="status-tag is-bonus">Weekend Bonus</span>}
             {currentUser && <span className="status-tag is-week">Week {sampleWeek}</span>}
             {isSubsetVisible && (
@@ -345,25 +377,44 @@ export function SessionConsole({
         </div>
 
         {currentUser && currentStats ? (
-          <p className="console-sub">
-            <strong>{currentUser.name}</strong>’s targets
-            {' · '}
-            {currentStats.currentStreak > 0 ? (
-              <span className="inline-streak">
-                <FlameIcon size={13} />
-                {currentStats.currentStreak}-day streak
-                {currentStats.streakAtRiskToday && isToday ? ' — complete today to extend' : ''}
+          isLockedPast ? (
+            <p className="console-sub console-lock-note">
+              <LockIcon size={13} />
+              <span>
+                Read-only history — logs can only be edited for today and yesterday.{' '}
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => {
+                    triggerHaptic('tap');
+                    onSelectDate(todayKey);
+                  }}
+                >
+                  Jump to Today
+                </button>
               </span>
-            ) : (
-              <span>Start a new streak today</span>
-            )}
-            {progressionNote ? (
-              <span className="progression-hint" title={fullProgressionNote}>
-                {' '}
-                · {progressionNote}
-              </span>
-            ) : null}
-          </p>
+            </p>
+          ) : (
+            <p className="console-sub">
+              <strong>{currentUser.name}</strong>’s targets
+              {' · '}
+              {currentStats.currentStreak > 0 ? (
+                <span className="inline-streak">
+                  <FlameIcon size={13} />
+                  {currentStats.currentStreak}-day streak
+                  {currentStats.streakAtRiskToday && isToday ? ' — complete today to extend' : ''}
+                </span>
+              ) : (
+                <span>Start a new streak today</span>
+              )}
+              {progressionNote ? (
+                <span className="progression-hint" title={fullProgressionNote}>
+                  {' '}
+                  · {progressionNote}
+                </span>
+              ) : null}
+            </p>
+          )
         ) : (
           <p className="console-sub">
             Browsing the live board in read-only mode.{' '}

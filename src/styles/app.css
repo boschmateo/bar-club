@@ -1435,6 +1435,15 @@
   transform: none;
 }
 
+.matrix-half.is-locked {
+  cursor: not-allowed;
+  opacity: 0.78;
+}
+
+.matrix-half.is-locked.is-done {
+  opacity: 0.88;
+}
+
 /* Personalized baseline editor box ----------------------------------------- */
 .baseline-box {
   background: var(--bg-subtle);
@@ -1912,6 +1921,7 @@ h3 {
 .status-tag {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   font-size: 0.72rem;
   font-weight: 700;
   text-transform: uppercase;
@@ -1929,6 +1939,37 @@ h3 {
   background: var(--bg-subtle);
   color: var(--ink-secondary);
   border: 1px solid var(--border-hairline);
+}
+
+.status-tag.is-locked {
+  background: var(--bg-subtle);
+  color: var(--ink-muted);
+  border: 1px solid var(--border-strong);
+}
+
+.console-lock-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-muted);
+}
+
+.console-panel.is-locked-date .exercise-row:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+
+.console-panel.is-locked-date .exercise-row.is-checked:disabled {
+  opacity: 0.84;
+}
+
+.console-panel.is-locked-date .session-master-btn:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+
+.console-panel.is-locked-date .session-master-btn.is-checked:disabled {
+  opacity: 0.82;
 }
 
 .status-tag.is-bonus {
@@ -2550,6 +2591,12 @@ h3 {
   font-weight: 500;
   color: var(--ink-secondary);
   cursor: pointer;
+}
+
+.hang-readonly-note {
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--ink-muted);
 }
 
 .hang-timer-body {

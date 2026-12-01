@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { SESSION_TTL_DAYS } from './auth.ts';
+import { SESSION_REFRESH_THRESHOLD_DAYS, SESSION_TTL_DAYS } from './auth.ts';
+
+export const DEFAULT_CLUB_TIMEZONE = 'Europe/Madrid';
 
 export type SessionPeriod = 'am' | 'pm' | 'night';
 export const SESSION_PERIODS: readonly SessionPeriod[] = ['am', 'pm', 'night'];
@@ -99,6 +101,12 @@ export interface PublicUser {
 
 export interface InternalUser extends PublicUser {
   passwordHash: string;
+}
+
+export interface SessionLookupResult {
+  user: PublicUser;
+  expiresAt: string;
+  refreshed: boolean;
 }
 
 export interface PushSubscriptionRecord {
@@ -234,6 +242,48 @@ export function getLocalTodayKey(now: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+export function isValidDateKey(dateKey: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return false;
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+export function isValidTimezone(tz: string): boolean {
+  const trimmed = tz.trim();
+  if (!trimmed || trimmed.length > 64) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: trimmed }).format(new Date());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getDateKeyInTimezone(now: Date, timeZone: string): string {
+  const safeTz = isValidTimezone(timeZone) ? timeZone.trim() : DEFAULT_CLUB_TIMEZONE;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: safeTz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const map = new Map(parts.map((p) => [p.type, p.value]));
+  const year = map.get('year') ?? String(now.getUTCFullYear());
+  const month = map.get('month') ?? String(now.getUTCMonth() + 1).padStart(2, '0');
+  const day = map.get('day') ?? String(now.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
 export function getStartOfWeekKey(dateKey: string): string {
   const [y, m, d] = dateKey.split('-').map(Number);
   const dt = new Date(y, m - 1, d, 12, 0, 0, 0);
@@ -268,6 +318,7 @@ export function computeTargetForDate(
 
 export class BarClubDb {
   private readonly db: DatabaseSync;
+  private closed = false;
 
   constructor(dbPath: string) {
     if (dbPath !== ':memory:') {
@@ -1021,19 +1072,22 @@ export class BarClubDb {
     return res.changes > 0;
   }
 
-  createSession(userId: string, tokenHash: string): void {
-    const now = new Date();
-    const expires = new Date(now.getTime() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
+  createSession(userId: string, tokenHash: string, now: Date = new Date()): string {
+    const expiresIso = new Date(
+      now.getTime() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000,
+    ).toISOString();
     this.db
       .prepare(
         `INSERT INTO sessions (token_hash, user_id, created_at, expires_at)
          VALUES (?, ?, ?, ?)`,
       )
-      .run(tokenHash, userId, now.toISOString(), expires.toISOString());
+      .run(tokenHash, userId, now.toISOString(), expiresIso);
+    return expiresIso;
   }
 
-  getSessionUser(tokenHash: string): PublicUser | null {
-    const nowIso = new Date().toISOString();
+  getSession(tokenHash: string, now: Date = new Date()): SessionLookupResult | null {
+    const nowMs = now.getTime();
+    const nowIso = now.toISOString();
     const row = this.db
       .prepare(
         `SELECT u.id, u.username, u.display_name, u.role, u.color, u.is_admin, u.joined_at, u.hidden_exercise_ids, s.expires_at
@@ -1049,26 +1103,44 @@ export class BarClubDb {
       return null;
     }
 
+    let expiresAt = row.expires_at;
+    let refreshed = false;
     const expiresMs = Date.parse(row.expires_at);
-    const refreshThreshold = Date.now() + 20 * 24 * 60 * 60 * 1000;
-    if (expiresMs < refreshThreshold) {
-      const nextExpires = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();
+    const refreshThreshold = nowMs + SESSION_REFRESH_THRESHOLD_DAYS * 24 * 60 * 60 * 1000;
+    if (Number.isNaN(expiresMs) || expiresMs < refreshThreshold) {
+      expiresAt = new Date(nowMs + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();
       this.db
         .prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?')
-        .run(nextExpires, tokenHash);
+        .run(expiresAt, tokenHash);
+      refreshed = true;
     }
 
     return {
-      id: row.id,
-      username: row.username,
-      name: row.display_name,
-      role: row.role,
-      color: row.color,
-      isAdmin: row.is_admin === 1,
-      joinedAt: row.joined_at,
-      targets: this.getUserTargets(row.id),
-      hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
+      user: {
+        id: row.id,
+        username: row.username,
+        name: row.display_name,
+        role: row.role,
+        color: row.color,
+        isAdmin: row.is_admin === 1,
+        joinedAt: row.joined_at,
+        targets: this.getUserTargets(row.id),
+        hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
+      },
+      expiresAt,
+      refreshed,
     };
+  }
+
+  getSessionUser(tokenHash: string, now: Date = new Date()): PublicUser | null {
+    return this.getSession(tokenHash, now)?.user ?? null;
+  }
+
+  countActiveSessions(now: Date = new Date()): number {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS count FROM sessions WHERE expires_at > ?')
+      .get(now.toISOString()) as unknown as { count: number };
+    return Number(row.count);
   }
 
   deleteSession(tokenHash: string): void {
@@ -1079,8 +1151,8 @@ export class BarClubDb {
     this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
   }
 
-  pruneExpiredSessions(): void {
-    this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(new Date().toISOString());
+  pruneExpiredSessions(now: Date = new Date()): void {
+    this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now.toISOString());
   }
 
   getAllLogs(): Record<string, Record<string, DayLog>> {
@@ -1325,6 +1397,14 @@ export class BarClubDb {
     }));
   }
 
+  getUserSavedTimezone(userId: string): string | null {
+    const row = this.db
+      .prepare('SELECT timezone FROM reminder_preferences WHERE user_id = ?')
+      .get(userId) as unknown as { timezone: string } | undefined;
+    if (!row || !isValidTimezone(row.timezone)) return null;
+    return row.timezone.trim();
+  }
+
   getReminderPreferences(userId: string): ReminderPreferences {
     const row = this.db
       .prepare('SELECT * FROM reminder_preferences WHERE user_id = ?')
@@ -1459,6 +1539,13 @@ export class BarClubDb {
   }
 
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    try {
+      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch {
+      // Ignore checkpoint errors for in-memory or already-closed DBs
+    }
     this.db.close();
   }
 }

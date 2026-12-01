@@ -7,6 +7,7 @@ import {
   formatWeekdayShort,
   getDaysInMonth,
   getRecentWorkdays,
+  isEditableDate,
   isWeekendKey,
   parseDateKey,
 } from '../lib/dates';
@@ -82,7 +83,7 @@ export function WallMatrix({
               ? `Last ${dateKeys.length} ${showWeekends ? 'days' : 'office days'} side by side.`
               : `${formatMonthHeading(currentYear, currentMonth)} to date.`}{' '}
             {currentUserId ? (
-              'Click any AM, PM, or Night slice on your highlighted row to toggle.'
+              'Click any AM, PM, or Night slice for today or yesterday on your highlighted row to toggle.'
             ) : (
               <>
                 <button type="button" className="link-btn" onClick={() => onOpenAuth('login')}>
@@ -188,6 +189,8 @@ export function WallMatrix({
                     const statuses = { am: amSt, pm: pmSt, night: ntSt };
                     const full = amSt.done && pmSt.done && ntSt.done;
                     const wknd = isWeekendKey(dateKey);
+                    const editable = isEditableDate(dateKey, todayKey);
+                    const canToggle = isMe && editable;
 
                     return (
                       <td
@@ -202,19 +205,28 @@ export function WallMatrix({
                                 ? `Complete (${st.completedCount}/${st.requiredCount}, +${st.bonusCount} bonus)`
                                 : `Complete (${st.completedCount}/${st.requiredCount})`
                               : `${st.completedCount}/${st.requiredCount}`;
+                            const suffix = canToggle
+                              ? st.done
+                                ? ' (click to uncheck)'
+                                : isSubsetCatalog
+                                  ? ` (click to complete ${st.requiredCount})`
+                                  : ' (click to toggle)'
+                              : isMe
+                                ? ' (locked — only today and yesterday can be edited)'
+                                : '';
                             return (
                               <button
                                 key={slot}
                                 type="button"
-                                className={`matrix-half is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''} ${!isMe ? 'is-readonly' : ''}`}
-                                disabled={!isMe}
+                                className={`matrix-half is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''} ${!canToggle ? 'is-readonly' : ''} ${isMe && !editable ? 'is-locked' : ''}`}
+                                disabled={!canToggle}
                                 onClick={() => {
-                                  if (!isMe) return;
+                                  if (!canToggle) return;
                                   triggerHaptic('tap');
                                   onToggleOwnSession(dateKey, slot);
                                 }}
-                                title={`${item.member.name} · ${formatShortDate(dateKey)} ${SLOT_NAMES[slot]}: ${summary}${isMe ? (st.done ? ' (click to uncheck)' : isSubsetCatalog ? ` (click to complete ${st.requiredCount})` : ' (click to toggle)') : ''}`}
-                                aria-label={`${item.member.name} ${SLOT_NAMES[slot]} session for ${formatShortDate(dateKey)}`}
+                                title={`${item.member.name} · ${formatShortDate(dateKey)} ${SLOT_NAMES[slot]}: ${summary}${suffix}`}
+                                aria-label={`${item.member.name} ${SLOT_NAMES[slot]} session for ${formatShortDate(dateKey)}${isMe && !editable ? ' (locked)' : ''}`}
                               >
                                 {st.done ? (
                                   <CheckIcon size={9} />
@@ -267,8 +279,8 @@ export function WallMatrix({
         </div>
         <span className="matrix-tip">
           {isSubsetCatalog
-            ? `Any ${effectiveRequired} of ${activeExercises.length} workouts completes a slot. Each person can only toggle their own sessions.`
-            : 'Each person can only toggle their own sessions.'}
+            ? `Any ${effectiveRequired} of ${activeExercises.length} workouts completes a slot. You can only toggle your own sessions for today and yesterday.`
+            : 'You can only toggle your own sessions for today and yesterday.'}
         </span>
       </div>
     </section>

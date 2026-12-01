@@ -5,11 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BarClubDb, computeTargetForDate, getWeeksElapsed } from './db.ts';
+import type { AppServerOptions } from './app.ts';
 import { createAppServer } from './app.ts';
 
-async function startTestServer() {
-  const db = new BarClubDb(':memory:');
-  const server = createAppServer(db);
+async function startTestServer(options: AppServerOptions & { dbPath?: string } = {}) {
+  const { dbPath = ':memory:', ...serverOptions } = options;
+  const db = new BarClubDb(dbPath);
+  const server = createAppServer(db, serverOptions);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -80,7 +82,7 @@ describe('Bar Club v3 SQLite + Custom Baselines + Weekly Progression + 3 Slots',
   });
 
   it('stores custom user baselines on register, supports AM/PM/Night logs, and lets admin add new exercises', async () => {
-    const srv = await startTestServer();
+    const srv = await startTestServer({ now: () => new Date('2026-12-01T12:00:00Z') });
     cleanup = srv.close;
 
     // 1. Register first user (admin) with custom lower baselines
@@ -657,5 +659,256 @@ describe('Bar Club v3 SQLite + Custom Baselines + Weekly Progression + 3 Slots',
       ((await showAll.json()) as { currentUser: { hiddenExerciseIds: string[] } }).currentUser
         .hiddenExerciseIds,
     ).toEqual([]);
+  });
+
+  it('restricts PUT /api/logs/:dateKey to today and yesterday with timezone safety (IDEA-001)', async () => {
+    // 2026-12-01 23:30 UTC -> 2026-12-02 00:30 in Europe/Madrid, 2026-12-01 18:30 in America/New_York
+    const fixedNow = new Date('2026-12-01T23:30:00Z');
+    const srv = await startTestServer({ now: () => fixedNow });
+    cleanup = srv.close;
+
+    const regRes = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'runner',
+        password: 'runner-password',
+        name: 'Runner',
+      }),
+    });
+    expect(regRes.status).toBe(201);
+    const cookie = extractCookie(regRes);
+    const body = JSON.stringify({ am: { pull_ups: true }, pm: {}, night: {} });
+
+    // Default club timezone (Europe/Madrid): local today is 2026-12-02, yesterday is 2026-12-01
+    const madridToday = await fetch(`${srv.baseUrl}/api/logs/2026-12-02`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body,
+    });
+    expect(madridToday.status).toBe(200);
+
+    const madridYesterday = await fetch(`${srv.baseUrl}/api/logs/2026-12-01`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body,
+    });
+    expect(madridYesterday.status).toBe(200);
+
+    const madridTwoDaysAgo = await fetch(`${srv.baseUrl}/api/logs/2026-11-30`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body,
+    });
+    expect(madridTwoDaysAgo.status).toBe(400);
+    expect(((await madridTwoDaysAgo.json()) as { error: string }).error).toBe(
+      'You can only edit logs for today and yesterday.',
+    );
+
+    const madridTomorrow = await fetch(`${srv.baseUrl}/api/logs/2026-12-03`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body,
+    });
+    expect(madridTomorrow.status).toBe(400);
+    expect(((await madridTomorrow.json()) as { error: string }).error).toBe(
+      'Cannot log future dates.',
+    );
+
+    // Invalid calendar date (Feb 31) rejected cleanly
+    const invalidDate = await fetch(`${srv.baseUrl}/api/logs/2026-02-31`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body,
+    });
+    expect(invalidDate.status).toBe(400);
+
+    // Saved reminder_preferences timezone (America/New_York): local today is 2026-12-01, yesterday is 2026-11-30
+    const prefRes = await fetch(`${srv.baseUrl}/api/push/preferences`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ timezone: 'America/New_York' }),
+    });
+    expect(prefRes.status).toBe(200);
+
+    const nyYesterday = await fetch(`${srv.baseUrl}/api/logs/2026-11-30`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body,
+    });
+    expect(nyYesterday.status).toBe(200);
+
+    const nyTwoDaysAgo = await fetch(`${srv.baseUrl}/api/logs/2026-11-29`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body,
+    });
+    expect(nyTwoDaysAgo.status).toBe(400);
+    expect(((await nyTwoDaysAgo.json()) as { error: string }).error).toBe(
+      'You can only edit logs for today and yesterday.',
+    );
+
+    const nyTomorrow = await fetch(`${srv.baseUrl}/api/logs/2026-12-02`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body,
+    });
+    expect(nyTomorrow.status).toBe(400);
+    expect(((await nyTomorrow.json()) as { error: string }).error).toBe(
+      'Cannot log future dates.',
+    );
+
+    // Client X-Timezone header overrides cleanly when valid, and falls back when invalid
+    const tokyoToday = await fetch(`${srv.baseUrl}/api/logs/2026-12-02`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        'X-Timezone': 'Asia/Tokyo',
+      },
+      body,
+    });
+    expect(tokyoToday.status).toBe(200);
+
+    const invalidTzHeaderFallback = await fetch(`${srv.baseUrl}/api/logs/2026-12-02`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        'X-Timezone': 'Not/A_Real_Zone',
+      },
+      body,
+    });
+    // Falls back to saved America/New_York where 2026-12-02 is tomorrow
+    expect(invalidTzHeaderFallback.status).toBe(400);
+  });
+
+  it('persists sessions across full server + SQLite close/restart and refreshes sliding cookies (IDEA-002)', async () => {
+    const tmpFile = path.join(
+      os.tmpdir(),
+      `bar-club-session-persist-${Date.now()}-${Math.random().toString(16).slice(2)}.sqlite`,
+    );
+    let currentTime = new Date('2026-12-01T12:00:00Z');
+    let activeClose: (() => Promise<void>) | null = null;
+
+    cleanup = async () => {
+      if (activeClose) {
+        await activeClose();
+        activeClose = null;
+      }
+      for (const f of [tmpFile, `${tmpFile}-wal`, `${tmpFile}-shm`]) {
+        if (fs.existsSync(f)) fs.unlinkSync(f);
+      }
+    };
+
+    // --- Boot #1: register & log in ---
+    const srv1 = await startTestServer({
+      dbPath: tmpFile,
+      cookieSecure: true,
+      now: () => currentTime,
+    });
+    activeClose = srv1.close;
+
+    const regRes = await fetch(`${srv1.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'alice',
+        password: 'strong-password',
+        name: 'Alice',
+      }),
+    });
+    expect(regRes.status).toBe(201);
+    const setCookie1 = regRes.headers.get('set-cookie') ?? '';
+    expect(setCookie1).toContain('bar_club_session=');
+    expect(setCookie1).toContain('HttpOnly');
+    expect(setCookie1).toContain('SameSite=Lax');
+    expect(setCookie1).toContain('Secure');
+    expect(setCookie1).toContain('Max-Age=2592000');
+    expect(setCookie1).toContain('Expires=Thu, 31 Dec 2026 12:00:00 GMT');
+    expect(regRes.headers.get('cache-control')).toContain('no-store');
+    expect(regRes.headers.get('vary')).toContain('Cookie');
+
+    const sessionCookie = extractCookie(regRes);
+    expect(srv1.db.countActiveSessions(currentTime)).toBe(1);
+
+    // Fully close HTTP server #1 and SQLite DB #1 (checkpoints WAL cleanly)
+    await srv1.close();
+    activeClose = null;
+
+    // --- Boot #2: fresh BarClubDb + createAppServer against the exact same SQLite file ---
+    const srv2 = await startTestServer({
+      dbPath: tmpFile,
+      cookieSecure: true,
+      now: () => currentTime,
+    });
+    activeClose = srv2.close;
+
+    const boardRes = await fetch(`${srv2.baseUrl}/api/board`, {
+      headers: { Cookie: sessionCookie },
+    });
+    expect(boardRes.status).toBe(200);
+    expect(boardRes.headers.get('cache-control')).toContain('no-store');
+    expect(boardRes.headers.get('vary')).toContain('Cookie');
+    const boardAfterRestart = (await boardRes.json()) as {
+      currentUser: { username: string; name: string } | null;
+    };
+    expect(boardAfterRestart.currentUser?.username).toBe('alice');
+
+    // Authenticated /api/board re-affirms persistent cookie with both Max-Age and Expires
+    const reaffirmedCookie = boardRes.headers.get('set-cookie') ?? '';
+    expect(reaffirmedCookie).toContain(sessionCookie);
+    expect(reaffirmedCookie).toContain('Max-Age=');
+    expect(reaffirmedCookie).toContain('Expires=Thu, 31 Dec 2026 12:00:00 GMT');
+
+    // --- Advance clock by 5 days to trigger sliding session refresh on a non-board endpoint ---
+    currentTime = new Date('2026-12-06T12:00:00Z');
+    const logRes = await fetch(`${srv2.baseUrl}/api/logs/2026-12-06`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({ am: { pull_ups: true }, pm: {}, night: {} }),
+    });
+    expect(logRes.status).toBe(200);
+
+    const refreshedCookie = logRes.headers.get('set-cookie') ?? '';
+    expect(refreshedCookie).toContain(sessionCookie);
+    expect(refreshedCookie).toContain('Max-Age=2592000');
+    expect(refreshedCookie).toContain('Expires=Tue, 05 Jan 2027 12:00:00 GMT');
+
+    // Close & boot #3 to confirm the refreshed expiry persisted in SQLite
+    await srv2.close();
+    activeClose = null;
+
+    const srv3 = await startTestServer({
+      dbPath: tmpFile,
+      cookieSecure: true,
+      now: () => new Date('2027-01-03T12:00:00Z'), // past original Dec 31 expiry, within refreshed Jan 5 expiry!
+    });
+    activeClose = srv3.close;
+
+    const stillLoggedIn = await fetch(`${srv3.baseUrl}/api/board`, {
+      headers: { Cookie: sessionCookie },
+    });
+    expect(stillLoggedIn.status).toBe(200);
+    const board3 = (await stillLoggedIn.json()) as {
+      currentUser: { username: string } | null;
+    };
+    expect(board3.currentUser?.username).toBe('alice');
+
+    // Logout clears cookie with both Max-Age=0 and Expires epoch, and deletes session in SQLite
+    const logoutRes = await fetch(`${srv3.baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Cookie: sessionCookie },
+    });
+    expect(logoutRes.status).toBe(200);
+    const clearCookie = logoutRes.headers.get('set-cookie') ?? '';
+    expect(clearCookie).toContain('Max-Age=0');
+    expect(clearCookie).toContain('Expires=Thu, 01 Jan 1970 00:00:00 GMT');
+
+    const afterLogout = await fetch(`${srv3.baseUrl}/api/board`, {
+      headers: { Cookie: sessionCookie },
+    });
+    const boardAfterLogout = (await afterLogout.json()) as { currentUser: unknown };
+    expect(boardAfterLogout.currentUser).toBeNull();
   });
 });
