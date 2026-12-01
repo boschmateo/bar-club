@@ -230,7 +230,7 @@ export class BarClubDb {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS club_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
-        club_name TEXT NOT NULL DEFAULT 'Bar Club',
+        club_name TEXT NOT NULL DEFAULT 'SPBarOffice',
         schedule TEXT NOT NULL DEFAULT 'weekdays',
         streak_rule TEXT NOT NULL DEFAULT 'full',
         pull_ups_target INTEGER NOT NULL DEFAULT 5,
@@ -304,7 +304,7 @@ export class BarClubDb {
         .prepare(
           `INSERT INTO club_settings
             (id, club_name, schedule, streak_rule, pull_ups_target, hang_seconds_target, push_ups_target, invite_code, updated_at)
-           VALUES (1, 'Bar Club', 'weekdays', 'full', 5, 60, 10, '', ?)`,
+           VALUES (1, 'SPBarOffice', 'weekdays', 'full', 5, 60, 10, '', ?)`,
         )
         .run(nowIso);
     }
@@ -435,7 +435,7 @@ export class BarClubDb {
     inviteCode?: string;
   }): ClubSettingsRecord {
     const current = this.getSettings(true);
-    const clubName = (patch.clubName ?? current.clubName).trim().slice(0, 40) || 'Bar Club';
+    const clubName = (patch.clubName ?? current.clubName).trim().slice(0, 40) || 'SPBarOffice';
     const schedule: StreakSchedule =
       patch.schedule === 'everyday' || patch.schedule === 'weekdays'
         ? patch.schedule

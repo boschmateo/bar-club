@@ -1,8 +1,7 @@
-# /etc/caddy/Caddyfile — automatic HTTPS reverse proxy for Bar Club.
-# Swap `bar-club.2-29-16-182.sslip.io` for your own custom domain whenever you like
-# (point an A record to 2.29.16.182, edit this line, and run `systemctl reload caddy`).
+# /etc/caddy/Caddyfile — automatic HTTPS reverse proxy for SPBarOffice.
+# Swap `spbaroffice.2-29-16-182.sslip.io` for your own custom domain whenever you like.
 
-bar-club.2-29-16-182.sslip.io {
+spbaroffice.2-29-16-182.sslip.io {
     encode zstd gzip
 
     header {
@@ -14,4 +13,8 @@ bar-club.2-29-16-182.sslip.io {
     }
 
     reverse_proxy 127.0.0.1:3000
+}
+
+bar-club.2-29-16-182.sslip.io {
+    redir https://spbaroffice.2-29-16-182.sslip.io{uri} permanent
 }

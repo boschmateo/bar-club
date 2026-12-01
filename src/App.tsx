@@ -83,13 +83,19 @@ export function App() {
       });
     } catch (err) {
       setSyncStatus('error');
-      setLoadError(err instanceof Error ? err.message : 'Unable to reach Bar Club API.');
+      setLoadError(err instanceof Error ? err.message : 'Unable to reach SPBarOffice API.');
     }
   }, []);
 
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+
+  useEffect(() => {
+    if (state?.clubName) {
+      document.title = `${state.clubName} — Office Daily Board`;
+    }
+  }, [state?.clubName]);
 
   useEffect(() => {
     const onFocus = () => void hydrate();
@@ -364,10 +370,10 @@ export function App() {
   if (!state || !allTimeTotals) {
     return (
       <div className="app-shell">
-        <div className="loading-shell" role="status" aria-label="Loading Bar Club">
+        <div className="loading-shell" role="status" aria-label="Loading SPBarOffice">
           {loadError ? (
             <div className="panel" style={{ padding: 24 }}>
-              <h1>Could not connect to Bar Club server</h1>
+              <h1>Could not connect to SPBarOffice server</h1>
               <p className="panel-sub">{loadError}</p>
               <div style={{ marginTop: 12 }}>
                 <button

@@ -1,6 +1,6 @@
-# Bar Club
+# SPBarOffice
 
-Office daily calisthenics board for **Morning (AM)** and **Afternoon (PM)** sets of **5× Pull-ups, 60s Dead Hang, and 10× Push-ups**, backed by **SQLite** with simple **username/password accounts** and hosted with bare **Node + `systemd` + Caddy** (zero Docker overhead).
+Office daily calisthenics board for **Morning (AM)**, **Afternoon (PM)**, and **Night** sets with personalized starting baselines, automatic Monday weekly progression, extensible exercises, **SQLite** persistence, and iPhone Home Screen web-app support.
 
 ## Stack
 
