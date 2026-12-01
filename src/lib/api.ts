@@ -18,9 +18,45 @@ export class ApiError extends Error {
   }
 }
 
-async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(url, {
+const TRANSIENT_STATUSES = new Set([502, 503, 504]);
+const DEFAULT_RETRY_DELAYS_MS = [350, 750, 1400];
+
+export function isTransientApiError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    return TRANSIENT_STATUSES.has(err.status);
+  }
+  return err instanceof TypeError;
+}
+
+export function getClientTimezone(): string | null {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return tz && tz.trim() ? tz.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface RetryOptions {
+  retryDelaysMs?: readonly number[];
+  fetchImpl?: typeof fetch;
+}
+
+function waitMs(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function requestJson<T>(
+  url: string,
+  init: RequestInit = {},
+  fetchImpl: typeof fetch = fetch,
+): Promise<T> {
+  const res = await fetchImpl(url, {
     credentials: 'same-origin',
+    cache: 'no-store',
     ...init,
     headers: {
       Accept: 'application/json',
@@ -36,8 +72,30 @@ async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   return data;
 }
 
-export function fetchBoard(): Promise<AppState> {
-  return requestJson<AppState>('/api/board');
+async function requestJsonWithTransientRetry<T>(
+  url: string,
+  init: RequestInit = {},
+  options: RetryOptions = {},
+): Promise<T> {
+  const delays = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+  const fetchImpl = options.fetchImpl ?? fetch;
+
+  let attempt = 0;
+  for (;;) {
+    try {
+      return await requestJson<T>(url, init, fetchImpl);
+    } catch (err) {
+      if (!isTransientApiError(err) || attempt >= delays.length) {
+        throw err;
+      }
+      await waitMs(delays[attempt] ?? 0);
+      attempt += 1;
+    }
+  }
+}
+
+export function fetchBoard(options?: RetryOptions): Promise<AppState> {
+  return requestJsonWithTransientRetry<AppState>('/api/board', {}, options);
 }
 
 export function loginAccount(payload: { username: string; password: string }): Promise<AppState> {
@@ -83,11 +141,18 @@ export function updateProfile(payload: {
 export function saveDayLog(
   dateKey: string,
   slots: Record<SessionPeriod, Record<string, boolean>>,
+  options?: RetryOptions,
 ): Promise<{ ok: boolean; dateKey: string; dayLog: DayLog }> {
-  return requestJson(`/api/logs/${dateKey}`, {
-    method: 'PUT',
-    body: JSON.stringify(slots),
-  });
+  const tz = getClientTimezone();
+  return requestJsonWithTransientRetry(
+    `/api/logs/${dateKey}`,
+    {
+      method: 'PUT',
+      headers: tz ? { 'X-Timezone': tz } : undefined,
+      body: JSON.stringify(slots),
+    },
+    { retryDelaysMs: options?.retryDelaysMs ?? [350, 800], fetchImpl: options?.fetchImpl },
+  );
 }
 
 export function updateClubSettings(

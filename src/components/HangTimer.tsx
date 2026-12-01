@@ -65,6 +65,22 @@ export function HangTimer({
   const endTimeRef = useRef<number | null>(null);
   const lastCueSecondRef = useRef<number | null>(null);
   const halfwayFiredRef = useRef(false);
+  const latestRef = useRef({
+    autoLog,
+    canEdit,
+    soundEnabled,
+    targetPeriod,
+    activeExerciseId: activeExercise?.id ?? '',
+    onLogTimedExercise,
+  });
+  latestRef.current = {
+    autoLog,
+    canEdit,
+    soundEnabled,
+    targetPeriod,
+    activeExerciseId: activeExercise?.id ?? '',
+    onLogTimedExercise,
+  };
 
   useEffect(() => {
     if (!startSignal || startSignal === lastStartSignalRef.current) return;
@@ -151,10 +167,11 @@ export function HangTimer({
       if (left <= 0) {
         setRunning(false);
         setCompleted(true);
-        if (soundEnabled) playTimerCue('complete');
+        const latest = latestRef.current;
+        if (latest.soundEnabled) playTimerCue('complete');
         triggerHaptic('success');
-        if (autoLog && canEdit) {
-          onLogTimedExercise(targetPeriod, activeExercise.id);
+        if (latest.autoLog && latest.canEdit && latest.activeExerciseId) {
+          latest.onLogTimedExercise(latest.targetPeriod, latest.activeExerciseId);
         }
         return;
       }
@@ -258,7 +275,7 @@ export function HangTimer({
         </div>
 
         <div className="hang-timer-prefs">
-          {canEdit && (
+          {canEdit ? (
             <label className="hang-autolog">
               <input
                 type="checkbox"
@@ -267,7 +284,9 @@ export function HangTimer({
               />
               <span>Auto-check {SLOT_LABELS[targetPeriod]}</span>
             </label>
-          )}
+          ) : currentUser ? (
+            <span className="hang-readonly-note">Read-only date · auto-check off</span>
+          ) : null}
           <button
             type="button"
             className="icon-btn hang-sound-btn"

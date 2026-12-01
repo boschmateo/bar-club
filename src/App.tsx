@@ -8,9 +8,10 @@ import type {
   SessionPeriod,
 } from './types';
 import { SESSION_PERIODS } from './types';
-import { getTodayKey, parseDateKey } from './lib/dates';
+import { getTodayKey, isEditableDate, parseDateKey } from './lib/dates';
 import { triggerHaptic } from './lib/audio';
 import {
+  ApiError,
   adminDeleteUser,
   adminResetPassword,
   createExercise,
@@ -81,10 +82,15 @@ const SLOT_LABEL: Record<SessionPeriod, string> = {
 };
 
 export function App() {
-  const todayKey = useMemo(() => getTodayKey(), []);
+  const [todayKey, setTodayKey] = useState<string>(() => getTodayKey());
   const todayDate = useMemo(() => parseDateKey(todayKey), [todayKey]);
 
   const [state, setState] = useState<AppState | null>(null);
+  const stateRef = useRef<AppState | null>(null);
+  stateRef.current = state;
+  const authGenRef = useRef(0);
+  const hydrateSeqRef = useRef(0);
+  const lastHydrateOkRef = useRef(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [activeView, setActiveView] = useState<AppView>('board');
@@ -172,9 +178,33 @@ export function App() {
     };
   }, []);
 
-  const hydrate = useCallback(async () => {
+  const refreshTodayIfNeeded = useCallback(() => {
+    const freshToday = getTodayKey();
+    setTodayKey((prevToday) => {
+      if (prevToday === freshToday) return prevToday;
+      setSelectedDate((prevSelected) => (prevSelected === prevToday ? freshToday : prevSelected));
+      const parsed = parseDateKey(freshToday);
+      setViewMonth({ year: parsed.getFullYear(), monthIndex: parsed.getMonth() });
+      return freshToday;
+    });
+  }, []);
+
+  const hydrate = useCallback(async (options: { force?: boolean } = {}) => {
+    const nowMs = Date.now();
+    if (!options.force && stateRef.current && nowMs - lastHydrateOkRef.current < 1_000) {
+      return;
+    }
+
+    const seq = ++hydrateSeqRef.current;
+    const genAtStart = authGenRef.current;
+
     try {
       const board = await fetchBoard();
+      if (seq !== hydrateSeqRef.current || genAtStart !== authGenRef.current) {
+        return;
+      }
+
+      lastHydrateOkRef.current = Date.now();
       setState(board);
       setLoadError(null);
       setSyncStatus('saved');
@@ -197,20 +227,46 @@ export function App() {
         setWelcomeVisible(false);
       }
     } catch (err) {
+      if (seq !== hydrateSeqRef.current || genAtStart !== authGenRef.current) {
+        return;
+      }
       setSyncStatus('error');
-      setLoadError(err instanceof Error ? err.message : 'Unable to reach SPBarOffice API.');
+      // Never wipe an already-hydrated session/board on transient deploy restarts (e.g. 502/503)
+      if (!stateRef.current) {
+        setLoadError(err instanceof Error ? err.message : 'Unable to reach SPBarOffice API.');
+      }
     }
   }, []);
 
   useEffect(() => {
-    void hydrate();
+    void hydrate({ force: true });
   }, [hydrate]);
 
   useEffect(() => {
-    const onFocus = () => void hydrate();
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [hydrate]);
+    const onResume = () => {
+      refreshTodayIfNeeded();
+      void hydrate();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        onResume();
+      }
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        refreshTodayIfNeeded();
+        void hydrate({ force: true });
+      }
+    };
+    window.addEventListener('focus', onResume);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('focus', onResume);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, [hydrate, refreshTodayIfNeeded]);
 
   const resolvedScreen = useMemo(() => {
     if (!state) return null;
@@ -273,7 +329,7 @@ export function App() {
 
   const persistOwnDayLog = useCallback(
     (dateKey: string, computeNext: (current: DayLog) => DayLog) => {
-      if (!state?.currentUser || dateKey > todayKey) return;
+      if (!state?.currentUser || !isEditableDate(dateKey, todayKey)) return;
       const myId = state.currentUser.id;
       const prevDay = getDayLog(state.logs, myId, dateKey);
       const nextDay = computeNext(prevDay);
@@ -310,10 +366,14 @@ export function App() {
             };
           });
         })
-        .catch(() => {
+        .catch((err: unknown) => {
           setSyncStatus('error');
-          showToast('Could not save — refreshing board', 'error');
-          void hydrate();
+          const msg =
+            err instanceof ApiError && err.status >= 400 && err.status < 500
+              ? err.message
+              : 'Could not save — refreshing board';
+          showToast(msg, 'error');
+          void hydrate({ force: true });
         });
     },
     [state, todayKey, hydrate, showToast],
@@ -321,7 +381,7 @@ export function App() {
 
   const handleToggleExercise = useCallback(
     (period: SessionPeriod, exerciseId: string) => {
-      if (!state?.currentUser) return;
+      if (!state?.currentUser || !isEditableDate(selectedDate, todayKey)) return;
       const ex = state.exercises.find((e) => e.id === exerciseId);
       if (!ex) return;
       const activeExercises = getActiveExercises(state.exercises);
@@ -377,12 +437,12 @@ export function App() {
         }
       }
     },
-    [state, selectedDate, persistOwnDayLog, showToast],
+    [state, selectedDate, todayKey, persistOwnDayLog, showToast],
   );
 
   const handleToggleWholeSession = useCallback(
     (dateKey: string, period: SessionPeriod) => {
-      if (!state?.currentUser) return;
+      if (!state?.currentUser || !isEditableDate(dateKey, todayKey)) return;
       const activeExercises = getActiveExercises(state.exercises);
       const me = state.currentUser;
 
@@ -437,12 +497,12 @@ export function App() {
         triggerHaptic('tap');
       }
     },
-    [state, persistOwnDayLog, showToast],
+    [state, todayKey, persistOwnDayLog, showToast],
   );
 
   const handleLogTimedExercise = useCallback(
     (period: SessionPeriod, exerciseId: string) => {
-      if (!state?.currentUser) return;
+      if (!state?.currentUser || !isEditableDate(selectedDate, todayKey)) return;
       const ex = state.exercises.find((e) => e.id === exerciseId);
       if (!ex) return;
       const { target } = getUserExerciseTarget(state.currentUser, ex, selectedDate);
@@ -463,15 +523,19 @@ export function App() {
       });
       showToast(`${target}s ${ex.name} logged for ${SLOT_LABEL[period]}`, period);
     },
-    [state, selectedDate, persistOwnDayLog, showToast],
+    [state, selectedDate, todayKey, persistOwnDayLog, showToast],
   );
 
   const handleLogin = useCallback(
     async (username: string, password: string) => {
+      authGenRef.current += 1;
       const board = await loginAccount({ username, password });
+      authGenRef.current += 1;
+      lastHydrateOkRef.current = Date.now();
       markGuestDismissedOnboarding();
       setGuestDismissed(true);
       setState(board);
+      setLoadError(null);
       setFocusedMemberId(board.currentUser?.id ?? board.members[0]?.id ?? null);
       setCalendarScope('member');
       setActiveView('board');
@@ -501,7 +565,10 @@ export function App() {
       inviteCode?: string;
       baselines: Record<string, number>;
     }) => {
+      authGenRef.current += 1;
       const board = await registerAccount(input);
+      authGenRef.current += 1;
+      lastHydrateOkRef.current = Date.now();
       markGuestDismissedOnboarding();
       setGuestDismissed(true);
       if (board.currentUser) {
@@ -509,6 +576,7 @@ export function App() {
         setWelcomeVisible(true);
       }
       setState(board);
+      setLoadError(null);
       setFocusedMemberId(board.currentUser?.id ?? null);
       setCalendarScope('member');
       setSelectedDate(todayKey);
@@ -521,7 +589,10 @@ export function App() {
   );
 
   const handleLogout = useCallback(async () => {
+    authGenRef.current += 1;
     const board = await logoutAccount();
+    authGenRef.current += 1;
+    lastHydrateOkRef.current = Date.now();
     markGuestDismissedOnboarding();
     setGuestDismissed(true);
     setState(board);
@@ -710,7 +781,7 @@ export function App() {
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  onClick={() => void hydrate()}
+                  onClick={() => void hydrate({ force: true })}
                 >
                   Retry
                 </button>
@@ -785,7 +856,8 @@ export function App() {
         syncStatus={syncStatus}
         onRefreshSync={() => {
           triggerHaptic('tap');
-          void hydrate();
+          refreshTodayIfNeeded();
+          void hydrate({ force: true });
         }}
         onOpenAuth={handleOpenAuth}
         onOpenReminders={handleOpenReminders}
