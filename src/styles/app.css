@@ -2001,16 +2001,17 @@ h3 {
 
 .session-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
 }
 
 .session-title-group {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
+  min-width: 0;
 }
 
 .period-badge {
@@ -2021,6 +2022,7 @@ h3 {
   font-weight: 700;
   padding: 4px 9px;
   border-radius: var(--radius-sm);
+  white-space: nowrap;
 }
 
 .period-badge.is-am {
@@ -2047,6 +2049,8 @@ h3 {
   font-weight: 600;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .session-count.is-done {
@@ -2068,7 +2072,9 @@ h3 {
 .session-master-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
+  width: 100%;
   border-radius: var(--radius-md);
   font-size: 0.82rem;
   font-weight: 700;
@@ -2076,6 +2082,7 @@ h3 {
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
   color: var(--ink-primary);
+  white-space: nowrap;
   transition: all var(--dur-fast) var(--ease-out);
 }
 
@@ -2984,6 +2991,7 @@ h3 {
   border: 1px solid var(--border-hairline);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .slot-pill.is-am.is-done {
@@ -5023,7 +5031,21 @@ h3 {
     animation: slotEnter 170ms var(--ease-out);
   }
 
+  .session-head {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .session-title-group {
+    width: auto;
+    justify-content: flex-start;
+  }
+
   .session-master-btn {
+    width: auto;
+    flex-shrink: 0;
     min-height: 38px;
     padding: 7px 13px;
   }
