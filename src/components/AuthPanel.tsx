@@ -8,6 +8,7 @@ import {
   formatWeeklyIncrement,
   getActiveExercises,
   getEffectiveRequiredCount,
+  getEffectiveWeeklyProgressionDays,
   getInitials,
 } from '../lib/stats';
 import {
@@ -325,6 +326,7 @@ export function AuthPanel({
     activeExercises.length,
     settings.requiredExercisesPerSession,
   );
+  const weeklyMinDays = getEffectiveWeeklyProgressionDays(settings.weeklyProgressionMinDays);
   const isSubsetCatalog = activeExercises.length > effectiveRequired;
   const hasManyExercises = activeExercises.length > 5;
 
@@ -450,8 +452,12 @@ export function AuthPanel({
               <span className="mech-icon-chip is-ink" aria-hidden="true">
                 <TrendUpIcon size={14} />
               </span>
-              <h3>Auto Monday Level-Up</h3>
+              <h3>Earned Monday Level-Up</h3>
             </div>
+            <p className="mechanic-desc">
+              Hit {weeklyMinDays} qualifying {weeklyMinDays === 1 ? 'day' : 'days'}/wk to step up on
+              Monday — missed weeks stay flat, or hold anytime.
+            </p>
             <div className={`mech-ex-list ${hasManyExercises ? 'is-compact' : ''}`}>
               {activeExercises.map((ex) => (
                 <span key={ex.id} className="mech-ex-chip">
@@ -864,7 +870,10 @@ export function AuthPanel({
               <div className="progression-preview" aria-label="4-week progression preview">
                 <div className="progression-head">
                   <span className="baseline-box-title">4-Week Progression Preview</span>
-                  <span className="baseline-box-note">Steps up automatically every Monday</span>
+                  <span className="baseline-box-note">
+                    Steps up on Mondays once you hit {weeklyMinDays} qualifying{' '}
+                    {weeklyMinDays === 1 ? 'day' : 'days'}/wk — or hold anytime
+                  </span>
                 </div>
 
                 <div className={`progression-table-scroll ${hasManyExercises ? 'is-many' : ''}`}>

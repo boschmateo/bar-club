@@ -6,6 +6,7 @@ import type {
   ExerciseIconKind,
   ExerciseUnit,
   Member,
+  ProgressionAction,
   SessionPeriod,
   SessionWindows,
 } from '../types';
@@ -20,14 +21,19 @@ import {
 import {
   DEFAULT_REQUIRED_EXERCISES,
   MAX_REQUIRED_EXERCISES,
+  MAX_WEEKLY_PROGRESSION_DAYS,
   MIN_REQUIRED_EXERCISES,
+  MIN_WEEKLY_PROGRESSION_DAYS,
+  computeWeeklyProgressionStatus,
   formatExerciseAmount,
   formatWeeklyIncrement,
   getActiveExercises,
   getEffectiveRequiredCount,
+  getEffectiveWeeklyProgressionDays,
   getInitials,
   getUserExerciseTarget,
   getVisibleExercisesForUser,
+  resolveHoldLastTarget,
 } from '../lib/stats';
 import { ExerciseIconPicker } from './ExerciseIconPicker';
 import { RemindersCard } from './RemindersCard';
@@ -39,9 +45,12 @@ import {
   ExerciseGlyph,
   EyeIcon,
   EyeOffIcon,
+  PauseIcon,
   PencilIcon,
+  PlayIcon,
   PlusIcon,
   TrashIcon,
+  TrendUpIcon,
   suggestIconForExerciseName,
 } from './Icons';
 
@@ -59,6 +68,11 @@ interface AccountSettingsViewProps {
     currentPassword?: string;
     newPassword?: string;
   }) => Promise<void>;
+  onUpdateProgression: (payload: {
+    action: ProgressionAction;
+    exerciseId?: string;
+  }) => Promise<void>;
+  onReplayLevelUp?: () => void;
   onUpdateSettings: (patch: Partial<ClubSettings> & { clubName?: string }) => Promise<void>;
   onCreateExercise: (input: {
     name: string;
@@ -85,6 +99,7 @@ interface AccountSettingsViewProps {
 }
 
 const REQUIRED_QUICK_OPTIONS = [1, 2, 3, 4, 5] as const;
+const WEEKLY_DAYS_QUICK_OPTIONS = [1, 2, 3, 4, 5] as const;
 
 const COMMON_TIMEZONES = [
   'Europe/Madrid',
@@ -147,6 +162,8 @@ export function AccountSettingsView({
   todayKey,
   onLogout,
   onUpdateProfile,
+  onUpdateProgression,
+  onReplayLevelUp,
   onUpdateSettings,
   onCreateExercise,
   onUpdateExercise,
@@ -162,7 +179,16 @@ export function AccountSettingsView({
     activeExercises.length,
     configuredRequired,
   );
+  const configuredWeeklyMinDays = getEffectiveWeeklyProgressionDays(
+    state.settings.weeklyProgressionMinDays,
+  );
   const isSubsetCatalog = activeExercises.length > effectiveRequired;
+  const weeklyProgression = useMemo(
+    () =>
+      computeWeeklyProgressionStatus(me, state.exercises, state.logs[me.id], todayKey, state.settings),
+    [me, state.exercises, state.logs, todayKey, state.settings],
+  );
+  const [progressionBusyKey, setProgressionBusyKey] = useState<string | null>(null);
 
   const [name, setName] = useState(me.name);
   const [role, setRole] = useState(me.role);
@@ -192,6 +218,7 @@ export function AccountSettingsView({
   const [clubName, setClubName] = useState(state.clubName);
   const [inviteCode, setInviteCode] = useState(state.settings.inviteCode ?? '');
   const [requiredInput, setRequiredInput] = useState(String(configuredRequired));
+  const [weeklyMinDaysInput, setWeeklyMinDaysInput] = useState(String(configuredWeeklyMinDays));
   const [sessionWindows, setSessionWindows] = useState<SessionWindows>(configuredWindows);
   const [lastNightCustomEnd, setLastNightCustomEnd] = useState<string>(
     configuredWindows.night.end === '24:00' ? '23:30' : configuredWindows.night.end,
@@ -260,6 +287,10 @@ export function AccountSettingsView({
   }, [configuredRequired]);
 
   useEffect(() => {
+    setWeeklyMinDaysInput(String(configuredWeeklyMinDays));
+  }, [configuredWeeklyMinDays]);
+
+  useEffect(() => {
     setSessionWindows(configuredWindows);
     if (configuredWindows.night.end !== '24:00') {
       setLastNightCustomEnd(configuredWindows.night.end);
@@ -269,6 +300,22 @@ export function AccountSettingsView({
   useEffect(() => {
     setClubTimezone(configuredClubTz);
   }, [configuredClubTz]);
+
+  const handleProgressionAction = async (action: ProgressionAction, exerciseId?: string) => {
+    const busyKey = `${action}:${exerciseId ?? 'all'}`;
+    setProfileMsg(null);
+    setProgressionBusyKey(busyKey);
+    try {
+      await onUpdateProgression({ action, exerciseId });
+    } catch (err) {
+      setProfileMsg({
+        kind: 'err',
+        text: err instanceof ApiError ? err.message : 'Failed to update progression pace.',
+      });
+    } finally {
+      setProgressionBusyKey(null);
+    }
+  };
 
   const effectiveVisibleExercises = getVisibleExercisesForUser(
     activeExercises,
@@ -334,15 +381,23 @@ export function AccountSettingsView({
       MAX_REQUIRED_EXERCISES,
       configuredRequired,
     );
+    const parsedWeeklyMinDays = parseClampedInt(
+      weeklyMinDaysInput,
+      MIN_WEEKLY_PROGRESSION_DAYS,
+      MAX_WEEKLY_PROGRESSION_DAYS,
+      configuredWeeklyMinDays,
+    );
     try {
       await onUpdateSettings({
         clubName,
         inviteCode,
         requiredExercisesPerSession: parsedRequired,
+        weeklyProgressionMinDays: parsedWeeklyMinDays,
         clubTimezone,
         sessionWindows: validated.windows,
       });
       setRequiredInput(String(parsedRequired));
+      setWeeklyMinDaysInput(String(parsedWeeklyMinDays));
       setClubMsg({ kind: 'ok', text: 'Club rules & daily time blocks saved to SQLite.' });
     } catch (err) {
       setClubMsg({
@@ -541,6 +596,12 @@ export function AccountSettingsView({
     });
     const shownTargets = allTargetSummaries.slice(0, 4).join(' · ');
     const hiddenTargetsCount = Math.max(0, allTargetSummaries.length - 4);
+    const progressingForMember = activeExercises.filter((ex) => ex.weeklyIncrement > 0);
+    const memberAllHolding =
+      progressingForMember.length > 0 &&
+      progressingForMember.every(
+        (ex) => getUserExerciseTarget(member, ex, todayKey).isHolding,
+      );
 
     return (
       <li key={member.id} className="roster-item">
@@ -558,6 +619,7 @@ export function AccountSettingsView({
               <span className="muted-split">@{member.username}</span>
               {member.isAdmin && <span className="you-tag">Admin</span>}
               {isSelf && <span className="you-tag">You</span>}
+              {memberAllHolding && <span className="you-tag is-hold-tag">Holding</span>}
             </div>
             <div className="roster-meta" title={allTargetSummaries.join(' · ')}>
               {member.role} · {shownTargets}
@@ -671,6 +733,14 @@ export function AccountSettingsView({
       ? `Only ${activeExercises.length} active ${activeExercises.length === 1 ? 'workout' : 'workouts'} right now, so completing all ${effectiveRequired} marks a session done (will require ${configuredRequired} once more workouts are added).`
       : `Completing all ${effectiveRequired} active ${effectiveRequired === 1 ? 'workout' : 'workouts'} marks a session done. Add more workouts above to let members pick any ${configuredRequired}.`;
 
+  const streakRuleDesc =
+    state.settings.streakRule === 'full'
+      ? 'all 3 sessions (AM + PM + Night)'
+      : state.settings.streakRule === 'two'
+        ? 'at least 2 of 3 sessions'
+        : 'at least 1 session';
+  const weeklyMinDaysHelper = `Members must log at least ${configuredWeeklyMinDays} qualifying ${configuredWeeklyMinDays === 1 ? 'day' : 'days'} (${streakRuleDesc}) in a Mon–Sun week to advance on Monday. Missed or quiet weeks stay flat.`;
+
   const previewDefaultNum = parseClampedInt(
     newExDefault,
     1,
@@ -721,18 +791,90 @@ export function AccountSettingsView({
             </label>
           </div>
 
-          <div className="baseline-box">
+          <div id="my-targets" className="baseline-box">
             <div className="baseline-box-head">
               <span className="baseline-box-title">
-                My Starting Baselines (Week 1)
+                My Targets &amp; Weekly Progression
                 {activeExercises.length > 5 ? ` · ${activeExercises.length} workouts` : ''}
               </span>
               <span className="baseline-box-note">
                 {isSubsetCatalog
                   ? `Showing ${effectiveVisibleExercises.length}/${activeExercises.length} on board · min ${effectiveRequired}`
-                  : 'Your live target auto-climbs every Monday'}
+                  : `Steps up Mondays after ${configuredWeeklyMinDays} qualifying ${configuredWeeklyMinDays === 1 ? 'day' : 'days'} — or hold anytime`}
               </span>
             </div>
+
+            {weeklyProgression.progressingCount > 0 && (
+              <div
+                className={`baseline-pace-bar ${weeklyProgression.allHolding ? 'is-holding' : weeklyProgression.unlocked ? 'is-unlocked' : ''}`}
+              >
+                <div className="baseline-pace-info">
+                  <span className="baseline-pace-icon" aria-hidden="true">
+                    {weeklyProgression.allHolding ? (
+                      <PauseIcon size={12} />
+                    ) : (
+                      <TrendUpIcon size={13} />
+                    )}
+                  </span>
+                  <div className="baseline-pace-copy">
+                    <span className="baseline-pace-title">
+                      {weeklyProgression.allHolding
+                        ? 'Holding pace across all workouts'
+                        : weeklyProgression.unlocked
+                          ? `Monday level-up unlocked (${weeklyProgression.qualifyingDays}/${weeklyProgression.requiredDays} days)`
+                          : `This week: ${weeklyProgression.qualifyingDays}/${weeklyProgression.requiredDays} qualifying ${weeklyProgression.requiredDays === 1 ? 'day' : 'days'}`}
+                    </span>
+                    <span className="baseline-pace-sub">
+                      {weeklyProgression.allHolding
+                        ? 'Targets stay flat on Mondays until you resume.'
+                        : weeklyProgression.someHolding
+                          ? `${weeklyProgression.holdingCount} of ${weeklyProgression.progressingCount} workouts holding pace.`
+                          : weeklyProgression.hasStepBackTarget
+                            ? 'Bumped on Monday — stay at your last completed numbers anytime if it feels too steep.'
+                            : 'Missed or quiet weeks stay flat automatically.'}
+                    </span>
+                  </div>
+                </div>
+                <div className="baseline-pace-actions">
+                  {weeklyProgression.leveledUpThisWeek && onReplayLevelUp && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={onReplayLevelUp}
+                    >
+                      <TrendUpIcon size={11} />
+                      <span>Replay level-up</span>
+                    </button>
+                  )}
+                  {!weeklyProgression.allHolding && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      disabled={progressionBusyKey !== null}
+                      onClick={() => void handleProgressionAction('hold_last')}
+                    >
+                      <PauseIcon size={11} />
+                      <span>
+                        {weeklyProgression.hasStepBackTarget
+                          ? 'Stay at last numbers'
+                          : 'Hold all'}
+                      </span>
+                    </button>
+                  )}
+                  {weeklyProgression.someHolding && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      disabled={progressionBusyKey !== null}
+                      onClick={() => void handleProgressionAction('resume')}
+                    >
+                      <PlayIcon size={11} />
+                      <span>Resume all</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {isSubsetCatalog && (
               <div className="account-lineup-section">
@@ -787,42 +929,158 @@ export function AccountSettingsView({
             <div className={`baseline-grid ${activeExercises.length > 6 ? 'is-many' : ''}`}>
               {activeExercises.map((ex) => {
                 const live = getUserExerciseTarget(me, ex, todayKey);
+                const holdPreview = resolveHoldLastTarget(me, ex, todayKey);
                 const isHiddenOnBoard = isSubsetCatalog && !effectiveVisibleIds.has(ex.id);
+                const draftBaseline = baselines[ex.id] ?? live.baseline;
+                const livePreviewTarget = Math.max(1, draftBaseline + live.earnedIncrement);
+                const stepSize = ex.weeklyIncrement > 0 ? ex.weeklyIncrement : 1;
+                const stepBackTarget = Math.max(
+                  live.baseline,
+                  live.target - stepSize,
+                );
+                const showPaceControls =
+                  ex.weeklyIncrement > 0 || live.earnedIncrement > 0 || live.isHolding;
+
                 return (
-                  <label
+                  <div
                     key={ex.id}
-                    className={`field ${isHiddenOnBoard ? 'is-hidden-baseline' : ''}`}
+                    className={`baseline-target-card ${isHiddenOnBoard ? 'is-hidden-baseline' : ''} ${live.isHolding ? 'is-holding' : ''}`}
                   >
-                    <span className="baseline-field-label">
-                      <span className="baseline-ex-title">
-                        <ExerciseGlyph kind={ex.icon} size={14} className="exercise-icon" />
-                        <span>{ex.name}</span>
+                    <label className="field">
+                      <span className="baseline-field-label">
+                        <span className="baseline-ex-title">
+                          <ExerciseGlyph kind={ex.icon} size={14} className="exercise-icon" />
+                          <span>{ex.name}</span>
+                        </span>
+                        <span
+                          className={`increment-tag ${live.isHolding ? 'is-hold' : ''}`}
+                          title={
+                            live.earnedIncrement > 0
+                              ? `Week 1 start ${formatExerciseAmount(draftBaseline, ex.unit)} + ${formatExerciseAmount(live.earnedIncrement, ex.unit)} earned`
+                              : `Week 1 start ${formatExerciseAmount(draftBaseline, ex.unit)}`
+                          }
+                        >
+                          {isHiddenOnBoard
+                            ? 'Hidden'
+                            : `Now: ${formatExerciseAmount(livePreviewTarget, ex.unit)}`}
+                        </span>
                       </span>
-                      <span className="increment-tag">
-                        {isHiddenOnBoard
-                          ? 'Hidden'
-                          : `Now: ${formatExerciseAmount(live.target, ex.unit)}`}
+
+                      <span className="baseline-target-meta">
+                        <span>
+                          {live.isHolding
+                            ? 'Holding pace'
+                            : ex.weeklyIncrement === 0
+                              ? 'Flat target'
+                              : live.leveledUpThisWeek
+                                ? `Leveled up ↑ · ${formatWeeklyIncrement(ex.weeklyIncrement, ex.unit)}`
+                                : `Auto · ${formatWeeklyIncrement(ex.weeklyIncrement, ex.unit)}`}
+                        </span>
+                        {live.earnedIncrement > 0 && (
+                          <span className="baseline-earned-chip">
+                            +{ex.unit === 'seconds' ? `${live.earnedIncrement}s` : live.earnedIncrement}
+                          </span>
+                        )}
                       </span>
-                    </span>
-                    <div className="unit-input-wrap">
-                      <input
-                        type="number"
-                        className="text-input num-input"
-                        min={1}
-                        max={600}
-                        value={baselines[ex.id] ?? ex.defaultBaseline}
-                        onChange={(e) =>
-                          setBaselines((prev) => ({
-                            ...prev,
-                            [ex.id]: Math.max(1, Number(e.target.value) || 1),
-                          }))
-                        }
-                      />
-                      <span className="unit-suffix">
-                        {ex.unit === 'seconds' ? 'sec' : 'reps'}
-                      </span>
-                    </div>
-                  </label>
+
+                      <div className="unit-input-wrap">
+                        <input
+                          type="number"
+                          className="text-input num-input"
+                          aria-label={`${ex.name} Week 1 starting baseline`}
+                          min={1}
+                          max={600}
+                          value={draftBaseline}
+                          onChange={(e) =>
+                            setBaselines((prev) => ({
+                              ...prev,
+                              [ex.id]: Math.max(1, Number(e.target.value) || 1),
+                            }))
+                          }
+                        />
+                        <span className="unit-suffix">
+                          {ex.unit === 'seconds' ? 'wk1 s' : 'wk1'}
+                        </span>
+                      </div>
+                    </label>
+
+                    {showPaceControls && (
+                      <div className="baseline-card-controls">
+                        {live.isHolding ? (
+                          <>
+                            <button
+                              type="button"
+                              className="pace-mini-btn is-resume"
+                              disabled={progressionBusyKey !== null}
+                              onClick={() => void handleProgressionAction('resume', ex.id)}
+                            >
+                              <PlayIcon size={10} />
+                              <span>Resume</span>
+                            </button>
+                            {live.earnedIncrement > 0 && (
+                              <button
+                                type="button"
+                                className="pace-mini-btn"
+                                disabled={progressionBusyKey !== null}
+                                title={`Drop back 1 step to ${formatExerciseAmount(stepBackTarget, ex.unit)}`}
+                                onClick={() => void handleProgressionAction('step_back', ex.id)}
+                              >
+                                Drop to {formatExerciseAmount(stepBackTarget, ex.unit)}
+                              </button>
+                            )}
+                          </>
+                        ) : holdPreview.willStepBack ? (
+                          <>
+                            <button
+                              type="button"
+                              className="pace-mini-btn is-stepback"
+                              disabled={progressionBusyKey !== null}
+                              title={`Drop back to your last completed target (${formatExerciseAmount(holdPreview.holdTarget, ex.unit)}) and pause Monday increases`}
+                              onClick={() => void handleProgressionAction('hold_last', ex.id)}
+                            >
+                              <PauseIcon size={10} />
+                              <span>
+                                Stay at {formatExerciseAmount(holdPreview.holdTarget, ex.unit)}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className="pace-mini-btn"
+                              disabled={progressionBusyKey !== null}
+                              title={`Hold at ${formatExerciseAmount(live.target, ex.unit)} without dropping back`}
+                              onClick={() => void handleProgressionAction('hold_current', ex.id)}
+                            >
+                              Hold {formatExerciseAmount(live.target, ex.unit)}
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="pace-mini-btn"
+                              disabled={progressionBusyKey !== null}
+                              title={`Hold at ${formatExerciseAmount(live.target, ex.unit)} so Monday stays flat`}
+                              onClick={() => void handleProgressionAction('hold_last', ex.id)}
+                            >
+                              <PauseIcon size={10} />
+                              <span>Hold {formatExerciseAmount(live.target, ex.unit)}</span>
+                            </button>
+                            {live.earnedIncrement > 0 && (
+                              <button
+                                type="button"
+                                className="pace-mini-btn"
+                                disabled={progressionBusyKey !== null}
+                                title={`Drop back 1 step to ${formatExerciseAmount(stepBackTarget, ex.unit)} and hold`}
+                                onClick={() => void handleProgressionAction('step_back', ex.id)}
+                              >
+                                Drop to {formatExerciseAmount(stepBackTarget, ex.unit)}
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -918,8 +1176,8 @@ export function AccountSettingsView({
               <h2>Workouts &amp; Weekly Progression</h2>
               <p className="panel-sub">
                 {me.isAdmin
-                  ? 'Define club workouts, logos, default starts, and Monday weekly increases.'
-                  : 'Each Monday your personal targets increase by the weekly step below.'}
+                  ? 'Define club workouts, logos, default starts, and earned Monday increases.'
+                  : `Hit ${configuredWeeklyMinDays} qualifying ${configuredWeeklyMinDays === 1 ? 'day' : 'days'} in a week to advance by the step below on Monday (or hold anytime).`}
               </p>
             </div>
             <span className="rule-badge">
@@ -1386,6 +1644,58 @@ export function AccountSettingsView({
                 </div>
               </div>
               <span className="field-help">{minWorkoutsHelper}</span>
+            </div>
+
+            <div className="field">
+              <span>Weekly Level-Up Requirement (Qualifying Days / Week)</span>
+              <div className="min-workouts-control">
+                <div
+                  className="seg-control min-workouts-presets"
+                  role="group"
+                  aria-label="Quick weekly qualifying days requirement"
+                >
+                  {WEEKLY_DAYS_QUICK_OPTIONS.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      disabled={!me.isAdmin}
+                      className={`seg-btn ${configuredWeeklyMinDays === n ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setWeeklyMinDaysInput(String(n));
+                        void handleQuickRule({ weeklyProgressionMinDays: n });
+                      }}
+                    >
+                      {n}d
+                    </button>
+                  ))}
+                </div>
+                <div className="min-workouts-custom">
+                  <input
+                    type="number"
+                    className="text-input num-input min-workouts-input"
+                    min={MIN_WEEKLY_PROGRESSION_DAYS}
+                    max={MAX_WEEKLY_PROGRESSION_DAYS}
+                    disabled={!me.isAdmin}
+                    aria-label="Qualifying days per week required to level up on Monday"
+                    value={weeklyMinDaysInput}
+                    onChange={(e) => setWeeklyMinDaysInput(e.target.value)}
+                    onBlur={() => {
+                      const parsed = parseClampedInt(
+                        weeklyMinDaysInput,
+                        MIN_WEEKLY_PROGRESSION_DAYS,
+                        MAX_WEEKLY_PROGRESSION_DAYS,
+                        configuredWeeklyMinDays,
+                      );
+                      setWeeklyMinDaysInput(String(parsed));
+                      if (me.isAdmin && parsed !== configuredWeeklyMinDays) {
+                        void handleQuickRule({ weeklyProgressionMinDays: parsed });
+                      }
+                    }}
+                  />
+                  <span className="min-workouts-suffix">days</span>
+                </div>
+              </div>
+              <span className="field-help">{weeklyMinDaysHelper}</span>
             </div>
 
             <div className="time-blocks-box">

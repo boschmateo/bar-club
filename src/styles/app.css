@@ -1500,14 +1500,191 @@
 
 .baseline-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
   gap: 10px;
 }
 
 .baseline-grid.is-many {
-  max-height: 320px;
+  max-height: 360px;
   overflow-y: auto;
   padding-right: 4px;
+}
+
+.baseline-pace-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+}
+
+.baseline-pace-bar.is-holding {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.baseline-pace-bar.is-unlocked {
+  background: var(--emerald-soft);
+  border-color: var(--emerald-border);
+}
+
+.baseline-pace-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.baseline-pace-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: rgba(24, 25, 27, 0.06);
+  color: var(--ink-primary);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.baseline-pace-bar.is-holding .baseline-pace-icon {
+  background: rgba(180, 83, 9, 0.14);
+  color: #92400e;
+}
+
+.baseline-pace-bar.is-unlocked .baseline-pace-icon {
+  background: rgba(20, 125, 85, 0.14);
+  color: var(--emerald-ink);
+}
+
+.baseline-pace-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.baseline-pace-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.baseline-pace-sub {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  line-height: 1.3;
+}
+
+.baseline-pace-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.baseline-target-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+}
+
+.baseline-target-card.is-holding {
+  border-color: #fde68a;
+  background: #fffdf5;
+}
+
+.baseline-target-card.is-hidden-baseline {
+  opacity: 0.65;
+}
+
+.baseline-target-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+
+.baseline-earned-chip {
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+  font-weight: 700;
+  color: var(--emerald-ink);
+  background: var(--emerald-soft);
+  padding: 0 5px;
+  border-radius: 3px;
+}
+
+.baseline-card-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.pace-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  flex: 1 1 auto;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.pace-mini-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.pace-mini-btn.is-stepback {
+  background: #fffbeb;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+.pace-mini-btn.is-stepback:hover:not(:disabled) {
+  background: #fef3c7;
+}
+
+.pace-mini-btn.is-resume {
+  background: var(--emerald-soft);
+  border-color: var(--emerald-border);
+  color: var(--emerald-ink);
+}
+
+.pace-mini-btn.is-resume:hover:not(:disabled) {
+  background: var(--emerald-solid);
+  border-color: var(--emerald-solid);
+  color: #ffffff;
+}
+
+.pace-mini-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 .baseline-field-label {
@@ -1525,6 +1702,17 @@
   background: var(--emerald-soft);
   padding: 1px 5px;
   border-radius: 3px;
+}
+
+.increment-tag.is-hold {
+  color: #92400e;
+  background: #fef3c7;
+}
+
+.you-tag.is-hold-tag {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fde68a;
 }
 
 .unit-input-wrap {
@@ -2048,6 +2236,443 @@ h3 {
   color: #92400e;
   font-size: 0.82rem;
   line-height: 1.35;
+}
+
+.exercise-prog-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1.45;
+  vertical-align: middle;
+}
+
+.exercise-prog-tag.is-hold {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+.exercise-prog-tag.is-up {
+  background: var(--emerald-soft);
+  color: var(--emerald-ink);
+  border: 1px solid var(--emerald-border);
+}
+
+/* Whole-screen Monday Level-Up Editorial Timing Sheet ---------------------- */
+@keyframes levelupSheetIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes levelupSheetOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes levelupRuleSweep {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes levelupBlockRise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes levelupDeltaReveal {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.levelup-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow-y: auto;
+  padding: max(28px, env(safe-area-inset-top)) 24px max(32px, env(safe-area-inset-bottom));
+  background:
+    radial-gradient(
+      ellipse 85% 48% at 50% 0%,
+      rgba(20, 125, 85, 0.075) 0%,
+      rgba(29, 92, 224, 0.04) 44%,
+      transparent 78%
+    ),
+    radial-gradient(
+      ellipse 70% 40% at 85% 100%,
+      rgba(230, 168, 23, 0.065) 0%,
+      transparent 70%
+    ),
+    var(--bg-page);
+  color: var(--ink-primary);
+  animation: levelupSheetIn 520ms var(--ease-out) both;
+}
+
+.levelup-sheet.is-closing {
+  animation: levelupSheetOut 240ms var(--ease-out) both;
+}
+
+.levelup-top-rule {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  height: 4px;
+  transform-origin: left center;
+  animation: levelupRuleSweep 1150ms var(--ease-expo) 80ms both;
+}
+
+.levelup-top-seg.is-am {
+  background: var(--am-solid);
+}
+
+.levelup-top-seg.is-pm {
+  background: var(--pm-solid);
+}
+
+.levelup-top-seg.is-night {
+  background: var(--night-solid);
+}
+
+.levelup-canvas {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.levelup-canvas.is-back {
+  z-index: 0;
+}
+
+.levelup-canvas.is-front {
+  z-index: 2;
+}
+
+.levelup-stage {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 620px;
+  display: flex;
+  flex-direction: column;
+  margin: auto 0;
+}
+
+.levelup-chrome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  animation: levelupBlockRise 620ms var(--ease-out) 60ms both;
+}
+
+.levelup-week-stamp {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.levelup-close-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.levelup-close-btn:hover:not(:disabled) {
+  background: var(--bg-surface);
+  border-color: var(--border-hairline);
+  color: var(--ink-primary);
+}
+
+.levelup-close-key {
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.levelup-intro {
+  padding: 36px 0 28px;
+  animation: levelupBlockRise 700ms var(--ease-expo) 140ms both;
+}
+
+.levelup-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(2.75rem, 7.5vw, 4.1rem);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 0.96;
+  color: var(--ink-primary);
+}
+
+.levelup-sub {
+  margin: 12px 0 0;
+  max-width: 44ch;
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.levelup-ledger {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.levelup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 2px;
+  border-bottom: 1px solid var(--border-hairline);
+  animation: levelupBlockRise 660ms var(--ease-expo) var(--row-delay, 240ms) both;
+}
+
+.levelup-row:last-child {
+  border-bottom: none;
+}
+
+.levelup-ex {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.levelup-ex-glyph {
+  color: var(--ink-secondary);
+  flex-shrink: 0;
+}
+
+.levelup-ex-name {
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.levelup-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.levelup-prev {
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.levelup-arrow {
+  color: var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Pixel-locked vertical odometer slot: exact 44px height per numeral prevents any clipping */
+.levelup-drum {
+  display: inline-block;
+  height: 44px;
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+.levelup-drum-track {
+  display: block;
+  transform: translateY(0);
+  transition: transform 1050ms var(--ease-expo) var(--roll-delay, 0ms);
+}
+
+.levelup-sheet.is-rolled .levelup-drum-track {
+  transform: translateY(-44px);
+}
+
+.levelup-drum-val {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 44px;
+  line-height: 1;
+  font-family: var(--font-display);
+  font-size: 2.25rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.levelup-drum-val.is-old {
+  color: var(--ink-muted);
+}
+
+.levelup-drum-val.is-new {
+  color: var(--ink-primary);
+}
+
+.levelup-delta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald-border);
+  color: var(--emerald-ink);
+  font-size: 0.8rem;
+  font-weight: 700;
+  opacity: 0;
+}
+
+.levelup-sheet.is-rolled .levelup-delta {
+  animation: levelupDeltaReveal 560ms var(--ease-out) var(--delta-delay, 680ms) both;
+}
+
+.levelup-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 26px;
+  flex-wrap: wrap;
+  animation: levelupBlockRise 660ms var(--ease-out) 420ms both;
+}
+
+.levelup-alt-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.levelup-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 2px;
+  border: none;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 0.86rem;
+  font-weight: 600;
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.levelup-text-btn:hover:not(:disabled) {
+  border-bottom-color: var(--ink-primary);
+}
+
+.levelup-text-btn.is-muted {
+  color: var(--ink-secondary);
+}
+
+.levelup-text-btn.is-muted:hover:not(:disabled) {
+  color: var(--ink-primary);
+  border-bottom-color: var(--border-strong);
+}
+
+.levelup-primary-btn {
+  min-height: 46px;
+  padding: 11px 22px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--ink-primary);
+  background: var(--ink-primary);
+  color: #ffffff;
+  font-size: 0.94rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    transform var(--dur-tap) var(--ease-out);
+}
+
+.levelup-primary-btn:hover:not(:disabled) {
+  background: #2c2f36;
+}
+
+.levelup-primary-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .levelup-sheet,
+  .levelup-top-rule,
+  .levelup-chrome,
+  .levelup-intro,
+  .levelup-row,
+  .levelup-footer,
+  .levelup-delta {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .levelup-drum-track {
+    transition: none !important;
+  }
 }
 
 .console-lock-note {
@@ -6035,6 +6660,73 @@ h3 {
 
   .min-workouts-custom {
     width: 100%;
+  }
+
+  .levelup-sheet {
+    padding: max(20px, env(safe-area-inset-top)) 18px max(24px, env(safe-area-inset-bottom));
+  }
+
+  .levelup-intro {
+    padding: 24px 0 20px;
+  }
+
+  .levelup-row {
+    padding: 15px 0;
+    gap: 10px;
+  }
+
+  .levelup-ex-name {
+    font-size: 0.98rem;
+  }
+
+  .levelup-readout {
+    gap: 8px;
+  }
+
+  .levelup-drum {
+    height: 36px;
+  }
+
+  .levelup-sheet.is-rolled .levelup-drum-track {
+    transform: translateY(-36px);
+  }
+
+  .levelup-drum-val {
+    height: 36px;
+    font-size: 1.85rem;
+  }
+
+  .levelup-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 14px;
+    padding-top: 20px;
+  }
+
+  .levelup-primary-btn {
+    width: 100%;
+  }
+
+  .levelup-alt-actions {
+    justify-content: space-between;
+  }
+
+  .baseline-pace-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .baseline-pace-actions {
+    width: 100%;
+  }
+
+  .baseline-pace-actions .btn {
+    flex: 1;
+    min-height: 36px;
+  }
+
+  .pace-mini-btn {
+    min-height: 34px;
   }
 
   .settings-form .seg-control.seg-full .seg-btn {

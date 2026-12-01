@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type {
+  ClubSettings,
   DayLog,
   ExerciseDefinition,
   Member,
@@ -22,8 +23,8 @@ import {
 import { getClientTimezone } from '../lib/api';
 import { triggerHaptic } from '../lib/audio';
 import {
+  computeWeeklyProgressionStatus,
   formatExerciseAmount,
-  formatWeeklyIncrement,
   getActiveExercises,
   getEffectiveRequiredCount,
   getSlotStatus,
@@ -49,6 +50,8 @@ interface SessionConsoleProps {
   currentUser: Member | null;
   currentStats: MemberStats | null;
   exercises: ExerciseDefinition[];
+  settings: ClubSettings;
+  memberLogs?: Record<string, DayLog>;
   requiredExercisesPerSession?: number;
   selectedDate: string;
   todayKey: string;
@@ -59,6 +62,7 @@ interface SessionConsoleProps {
   onToggleExercise: (period: SessionPeriod, exerciseId: string) => void;
   onToggleWholeSession: (period: SessionPeriod) => void;
   onLogTimedExercise: (period: SessionPeriod, exerciseId: string) => void;
+  onOpenTargetsSettings: () => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
 }
 
@@ -75,6 +79,8 @@ export function SessionConsole({
   currentUser,
   currentStats,
   exercises,
+  settings,
+  memberLogs,
   requiredExercisesPerSession,
   selectedDate,
   todayKey,
@@ -85,6 +91,7 @@ export function SessionConsole({
   onToggleExercise,
   onToggleWholeSession,
   onLogTimedExercise,
+  onOpenTargetsSettings,
   onOpenAuth,
 }: SessionConsoleProps) {
   const activeExercises = getActiveExercises(exercises);
@@ -101,6 +108,10 @@ export function SessionConsole({
   const hiddenCount = Math.max(0, activeExercises.length - visibleExercises.length);
   const isSubsetVisible = visibleExercises.length > effectiveRequired;
   const timedExercises = visibleExercises.filter((e) => e.unit === 'seconds');
+
+  const weeklyProgression = currentUser
+    ? computeWeeklyProgressionStatus(currentUser, exercises, memberLogs, todayKey, settings)
+    : null;
 
   const isToday = selectedDate === todayKey;
   const isFuture = selectedDate > todayKey;
@@ -335,8 +346,16 @@ export function SessionConsole({
             const entry = session.exercises[ex.id];
             const checked = Boolean(entry?.completed);
             const isHiddenExercise = !visibleIdSet.has(ex.id);
-            const { target } = getUserExerciseTarget(currentUser, ex, selectedDate);
-            const shownTarget = checked && entry?.target ? entry.target : target;
+            const targetInfo = getUserExerciseTarget(currentUser, ex, selectedDate);
+            const shownTarget = checked && entry?.target ? entry.target : targetInfo.target;
+            const showHoldTag =
+              Boolean(currentUser) && isToday && targetInfo.isHolding && ex.weeklyIncrement > 0;
+            const showLevelUpTag =
+              Boolean(currentUser) &&
+              isToday &&
+              !targetInfo.isHolding &&
+              targetInfo.leveledUpThisWeek &&
+              ex.weeklyIncrement > 0;
 
             return (
               <button
@@ -356,6 +375,22 @@ export function SessionConsole({
                 <ExerciseGlyph kind={ex.icon} size={15} className="exercise-icon" />
                 <span className="exercise-label">
                   <strong>{formatExerciseAmount(shownTarget, ex.unit)}</strong> {ex.name}
+                  {showHoldTag && (
+                    <span
+                      className="exercise-prog-tag is-hold"
+                      title="Holding pace — target stays flat on Monday"
+                    >
+                      Hold
+                    </span>
+                  )}
+                  {showLevelUpTag && (
+                    <span
+                      className="exercise-prog-tag is-up"
+                      title="Earned Monday level-up this week"
+                    >
+                      ↑
+                    </span>
+                  )}
                 </span>
                 <span className="exercise-state">
                   {!currentUser
@@ -377,18 +412,6 @@ export function SessionConsole({
       </div>
     );
   };
-
-  const progressingExercises = visibleExercises.filter((e) => e.weeklyIncrement > 0);
-  const fullProgressionNote = progressingExercises
-    .map((e) => `${e.name} ${formatWeeklyIncrement(e.weeklyIncrement, e.unit)}`)
-    .join(' · ');
-  const progressionNote =
-    progressingExercises.length > 4
-      ? `${progressingExercises
-          .slice(0, 4)
-          .map((e) => `${e.name} ${formatWeeklyIncrement(e.weeklyIncrement, e.unit)}`)
-          .join(' · ')} +${progressingExercises.length - 4} more`
-      : fullProgressionNote;
 
   return (
     <section
@@ -514,10 +537,44 @@ export function SessionConsole({
               ) : (
                 <span>Start a new streak today</span>
               )}
-              {progressionNote ? (
-                <span className="progression-hint" title={fullProgressionNote}>
-                  {' '}
-                  · {progressionNote}
+              {isToday && weeklyProgression && weeklyProgression.progressingCount > 0 ? (
+                <span className="progression-hint">
+                  {' · '}
+                  {weeklyProgression.allHolding ? (
+                    <>
+                      Holding pace (
+                      <button
+                        type="button"
+                        className="link-btn"
+                        onClick={onOpenTargetsSettings}
+                      >
+                        Settings
+                      </button>
+                      )
+                    </>
+                  ) : weeklyProgression.leveledUpThisWeek ? (
+                    <>
+                      New week targets (
+                      <button
+                        type="button"
+                        className="link-btn"
+                        onClick={onOpenTargetsSettings}
+                      >
+                        Adjust
+                      </button>
+                      )
+                    </>
+                  ) : weeklyProgression.unlocked ? (
+                    <>
+                      {weeklyProgression.qualifyingDays}/{weeklyProgression.requiredDays} days ·
+                      Monday level-up unlocked
+                    </>
+                  ) : (
+                    <>
+                      {weeklyProgression.qualifyingDays}/{weeklyProgression.requiredDays} days
+                      toward Monday
+                    </>
+                  )}
                 </span>
               ) : null}
               {showClubTzHint ? (

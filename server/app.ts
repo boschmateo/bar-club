@@ -19,6 +19,7 @@ import type {
   BarClubDb,
   ExerciseIconKind,
   ExerciseUnit,
+  ProgressionAction,
   PublicUser,
   SessionLog,
   SessionPeriod,
@@ -233,10 +234,14 @@ function parseSessionWindowsPatch(
 }
 
 function buildBoardPayload(db: BarClubDb, currentUser: PublicUser | null, now: Date) {
+  db.syncWeeklyProgression(now);
   const settings = db.getSettings(Boolean(currentUser?.isAdmin));
   const exercises = db.listExercises(true);
-  const members = db.listPublicUsers();
+  const members = db.listPublicUsers(now);
   const logs = db.getAllLogs();
+  const syncedCurrentUser = currentUser
+    ? (members.find((m) => m.id === currentUser.id) ?? currentUser)
+    : null;
   return {
     version: 3,
     clubName: settings.clubName,
@@ -246,15 +251,16 @@ function buildBoardPayload(db: BarClubDb, currentUser: PublicUser | null, now: D
       schedule: settings.schedule,
       streakRule: settings.streakRule,
       requiredExercisesPerSession: settings.requiredExercisesPerSession,
+      weeklyProgressionMinDays: settings.weeklyProgressionMinDays,
       clubTimezone: settings.clubTimezone,
       sessionWindows: settings.sessionWindows,
       hasInviteCode: settings.hasInviteCode,
-      ...(currentUser?.isAdmin ? { inviteCode: settings.inviteCode ?? '' } : {}),
+      ...(syncedCurrentUser?.isAdmin ? { inviteCode: settings.inviteCode ?? '' } : {}),
     },
     exercises,
     members,
     logs,
-    currentUser,
+    currentUser: syncedCurrentUser,
   };
 }
 
@@ -274,6 +280,10 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
     const url = new URL(req.url ?? '/', 'http://localhost');
     const pathname = url.pathname;
     const requestNow = getNow();
+
+    if (pathname.startsWith('/api/')) {
+      db.syncWeeklyProgression(requestNow);
+    }
 
     const cookies = parseCookies(req.headers.cookie);
     const rawToken = cookies[SESSION_COOKIE_NAME];
@@ -371,15 +381,18 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
 
         let created: PublicUser;
         try {
-          created = db.createUser({
-            username,
-            displayName,
-            role,
-            color,
-            passwordHash: hashPassword(password),
-            baselines,
-            hiddenExerciseIds,
-          });
+          created = db.createUser(
+            {
+              username,
+              displayName,
+              role,
+              color,
+              passwordHash: hashPassword(password),
+              baselines,
+              hiddenExerciseIds,
+            },
+            requestNow,
+          );
         } catch (err) {
           if (err instanceof Error && err.message.startsWith('MIN_VISIBLE_EXERCISES:')) {
             const minCount = Number(err.message.split(':')[1]) || 3;
@@ -416,7 +429,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         const username = normalizeUsername(String(body.username ?? ''));
         const password = String(body.password ?? '');
 
-        const user = db.getUserByUsername(username);
+        const user = db.getUserByUsername(username, requestNow);
         if (!user || !verifyPassword(password, user.passwordHash)) {
           sendJson(res, 401, { error: 'Invalid username or password.' });
           return;
@@ -494,14 +507,18 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         }
 
         try {
-          const updated = db.updateUserProfile(currentUser.id, {
-            displayName,
-            role,
-            color,
-            passwordHash: nextPasswordHash,
-            baselines,
-            hiddenExerciseIds,
-          });
+          const updated = db.updateUserProfile(
+            currentUser.id,
+            {
+              displayName,
+              role,
+              color,
+              passwordHash: nextPasswordHash,
+              baselines,
+              hiddenExerciseIds,
+            },
+            requestNow,
+          );
           sendApiJson(200, buildBoardPayload(db, updated, requestNow));
         } catch (err) {
           if (err instanceof Error && err.message.startsWith('MIN_VISIBLE_EXERCISES:')) {
@@ -509,6 +526,49 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
             sendApiJson(400, {
               error: `Keep at least ${minCount} active ${minCount === 1 ? 'workout' : 'workouts'} visible.`,
             });
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+
+      if (pathname === '/api/auth/progression' && method === 'PATCH') {
+        if (!currentUser) {
+          sendJson(res, 401, { error: 'Please sign in first.' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const action = body.action;
+        if (
+          action !== 'hold_last' &&
+          action !== 'hold_current' &&
+          action !== 'step_back' &&
+          action !== 'resume'
+        ) {
+          sendApiJson(400, {
+            error: 'action must be one of "hold_last", "hold_current", "step_back", or "resume".',
+          });
+          return;
+        }
+        let exerciseId: string | undefined;
+        if (body.exerciseId !== undefined && body.exerciseId !== null && body.exerciseId !== '') {
+          if (typeof body.exerciseId !== 'string') {
+            sendApiJson(400, { error: 'exerciseId must be a string.' });
+            return;
+          }
+          exerciseId = body.exerciseId.trim();
+        }
+        try {
+          const updated = db.updateUserProgression(
+            currentUser.id,
+            { action: action as ProgressionAction, exerciseId },
+            requestNow,
+          );
+          sendApiJson(200, buildBoardPayload(db, updated, requestNow));
+        } catch (err) {
+          if (err instanceof Error && err.message === 'EXERCISE_NOT_FOUND') {
+            sendApiJson(404, { error: 'Exercise not found.' });
             return;
           }
           throw err;
@@ -645,7 +705,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           ? body.icon
           : undefined;
 
-        db.createExercise({ name, unit, defaultBaseline, weeklyIncrement, icon });
+        db.createExercise({ name, unit, defaultBaseline, weeklyIncrement, icon }, requestNow);
         const freshUser = db.getSessionUser(tokenHash!, requestNow);
         sendApiJson(201, buildBoardPayload(db, freshUser, requestNow));
         return;
@@ -677,18 +737,22 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
             body.weeklyIncrement !== undefined ? parseFiniteNumber(body.weeklyIncrement) : null;
           const parsedSortOrder =
             body.sortOrder !== undefined ? parseFiniteNumber(body.sortOrder) : null;
-          const updated = db.updateExercise(exId, {
-            name: typeof body.name === 'string' ? body.name : undefined,
-            unit:
-              body.unit === 'reps' || body.unit === 'seconds'
-                ? (body.unit as ExerciseUnit)
-                : undefined,
-            defaultBaseline: parsedDefaultBaseline ?? undefined,
-            weeklyIncrement: parsedWeeklyIncrement ?? undefined,
-            icon: isExerciseIconKind(body.icon) ? body.icon : undefined,
-            sortOrder: parsedSortOrder ?? undefined,
-            active: typeof body.active === 'boolean' ? body.active : undefined,
-          });
+          const updated = db.updateExercise(
+            exId,
+            {
+              name: typeof body.name === 'string' ? body.name : undefined,
+              unit:
+                body.unit === 'reps' || body.unit === 'seconds'
+                  ? (body.unit as ExerciseUnit)
+                  : undefined,
+              defaultBaseline: parsedDefaultBaseline ?? undefined,
+              weeklyIncrement: parsedWeeklyIncrement ?? undefined,
+              icon: isExerciseIconKind(body.icon) ? body.icon : undefined,
+              sortOrder: parsedSortOrder ?? undefined,
+              active: typeof body.active === 'boolean' ? body.active : undefined,
+            },
+            requestNow,
+          );
           if (!updated) {
             sendApiJson(404, { error: 'Exercise not found.' });
             return;
@@ -725,6 +789,16 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           requiredExercisesPerSession = parsed;
         }
 
+        let weeklyProgressionMinDays: number | undefined;
+        if (body.weeklyProgressionMinDays !== undefined) {
+          const parsed = parseFiniteNumber(body.weeklyProgressionMinDays);
+          if (parsed === null) {
+            sendApiJson(400, { error: 'Invalid weekly level-up requirement.' });
+            return;
+          }
+          weeklyProgressionMinDays = parsed;
+        }
+
         let clubTimezone: string | undefined;
         if (body.clubTimezone !== undefined) {
           if (typeof body.clubTimezone !== 'string' || !isValidTimezone(body.clubTimezone)) {
@@ -748,21 +822,25 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           sessionWindows = parsedWindows.windows;
         }
 
-        db.updateSettings({
-          clubName: typeof body.clubName === 'string' ? body.clubName : undefined,
-          schedule:
-            body.schedule === 'weekdays' || body.schedule === 'everyday'
-              ? (body.schedule as StreakSchedule)
-              : undefined,
-          streakRule:
-            body.streakRule === 'full' || body.streakRule === 'two' || body.streakRule === 'any'
-              ? (body.streakRule as StreakRule)
-              : undefined,
-          requiredExercisesPerSession,
-          clubTimezone,
-          sessionWindows,
-          inviteCode: typeof body.inviteCode === 'string' ? body.inviteCode : undefined,
-        });
+        db.updateSettings(
+          {
+            clubName: typeof body.clubName === 'string' ? body.clubName : undefined,
+            schedule:
+              body.schedule === 'weekdays' || body.schedule === 'everyday'
+                ? (body.schedule as StreakSchedule)
+                : undefined,
+            streakRule:
+              body.streakRule === 'full' || body.streakRule === 'two' || body.streakRule === 'any'
+                ? (body.streakRule as StreakRule)
+                : undefined,
+            requiredExercisesPerSession,
+            weeklyProgressionMinDays,
+            clubTimezone,
+            sessionWindows,
+            inviteCode: typeof body.inviteCode === 'string' ? body.inviteCode : undefined,
+          },
+          requestNow,
+        );
         sendApiJson(200, buildBoardPayload(db, currentUser, requestNow));
         return;
       }
@@ -823,7 +901,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           exportedAt: requestNow.toISOString(),
           settings: db.getSettings(false),
           exercises: db.listExercises(true),
-          members: db.listPublicUsers(),
+          members: db.listPublicUsers(requestNow),
           logs: db.getAllLogs(),
         });
         return;
@@ -950,7 +1028,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           sendApiJson(503, { error: 'Push service is not configured on this server.' });
           return;
         }
-        const result = await pushService.sendTestNotification(currentUser);
+        const result = await pushService.sendTestNotification(currentUser, requestNow);
         if (result.sent === 0) {
           sendApiJson(400, {
             error:

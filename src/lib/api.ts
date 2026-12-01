@@ -4,6 +4,7 @@ import type {
   DayLog,
   ExerciseIconKind,
   ExerciseUnit,
+  ProgressionAction,
   PushStatusResponse,
   ReminderPreferences,
   SessionPeriod,
@@ -135,6 +136,16 @@ export function updateProfile(payload: {
   newPassword?: string;
 }): Promise<AppState> {
   return requestJson<AppState>('/api/auth/profile', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateProgression(payload: {
+  action: ProgressionAction;
+  exerciseId?: string;
+}): Promise<AppState> {
+  return requestJson<AppState>('/api/auth/progression', {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });

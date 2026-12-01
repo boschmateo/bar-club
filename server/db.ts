@@ -84,6 +84,12 @@ export const DEFAULT_REQUIRED_EXERCISES = 3;
 export const MIN_REQUIRED_EXERCISES = 1;
 export const MAX_REQUIRED_EXERCISES = 20;
 
+export const DEFAULT_WEEKLY_PROGRESSION_DAYS = 3;
+export const MIN_WEEKLY_PROGRESSION_DAYS = 1;
+export const MAX_WEEKLY_PROGRESSION_DAYS = 7;
+
+export type ProgressionAction = 'hold_last' | 'hold_current' | 'step_back' | 'resume';
+
 export interface ExerciseDefinition {
   id: string;
   name: string;
@@ -98,6 +104,13 @@ export interface ExerciseDefinition {
 export interface UserExerciseTarget {
   baseline: number;
   startedAt: string; // YYYY-MM-DD
+  currentLevel: number;
+  earnedIncrement: number;
+  holdProgression: boolean;
+  lastEvaluatedWeek: string; // YYYY-MM-DD (Monday)
+  lastLeveledUpWeek: string | null; // YYYY-MM-DD (Monday) or null
+  lastCompletedTarget: number | null;
+  previousWeekCompletedTarget: number | null;
 }
 
 export interface ExerciseLogEntry {
@@ -122,6 +135,7 @@ export interface ClubSettingsRecord {
   schedule: StreakSchedule;
   streakRule: StreakRule;
   requiredExercisesPerSession: number;
+  weeklyProgressionMinDays: number;
   clubTimezone: string;
   sessionWindows: SessionWindows;
   hasInviteCode: boolean;
@@ -178,6 +192,7 @@ interface SettingsRow {
   schedule: string;
   streak_rule: string;
   required_exercises_per_session?: number;
+  weekly_progression_min_days?: number;
   club_timezone?: string;
   am_start?: string;
   am_end?: string;
@@ -220,6 +235,11 @@ interface UserTargetRow {
   exercise_id: string;
   baseline: number;
   started_at: string;
+  current_level?: number;
+  earned_increment?: number;
+  hold_progression?: number;
+  last_evaluated_week?: string;
+  last_leveled_up_week?: string | null;
 }
 
 interface ExerciseLogRow {
@@ -505,11 +525,14 @@ export function shiftDateKey(dateKey: string, deltaDays: number): string {
 
 export function getStartOfWeekKey(dateKey: string): string {
   const [y, m, d] = dateKey.split('-').map(Number);
-  const dt = new Date(y, m - 1, d, 12, 0, 0, 0);
-  const day = dt.getDay();
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const day = dt.getUTCDay();
   const mondayOffset = day === 0 ? 6 : day - 1;
-  dt.setDate(dt.getDate() - mondayOffset);
-  return getLocalTodayKey(dt);
+  dt.setUTCDate(dt.getUTCDate() - mondayOffset);
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
 }
 
 export function getWeeksElapsed(startedAt: string, dateKey: string): number {
@@ -523,23 +546,159 @@ export function getWeeksElapsed(startedAt: string, dateKey: string): number {
   return Math.max(0, Math.floor(diffDays / 7));
 }
 
+export function doesDayQualifyForRule(
+  day: DayLog | undefined,
+  activeExercises: readonly ExerciseDefinition[],
+  streakRule: StreakRule,
+  requiredExercisesPerSession = DEFAULT_REQUIRED_EXERCISES,
+): boolean {
+  if (!day || activeExercises.length === 0) return false;
+  const effectiveRequired = Math.min(
+    clampInt(requiredExercisesPerSession, MIN_REQUIRED_EXERCISES, MAX_REQUIRED_EXERCISES),
+    activeExercises.length,
+  );
+  if (effectiveRequired <= 0) return false;
+
+  let completedSlots = 0;
+  for (const slot of SESSION_PERIODS) {
+    let completedCount = 0;
+    for (const ex of activeExercises) {
+      if (day[slot]?.exercises[ex.id]?.completed) {
+        completedCount += 1;
+      }
+    }
+    if (completedCount >= effectiveRequired) {
+      completedSlots += 1;
+    }
+  }
+
+  if (streakRule === 'full') return completedSlots === 3;
+  if (streakRule === 'two') return completedSlots >= 2;
+  return completedSlots >= 1;
+}
+
+export function countQualifyingDaysInWeek(
+  userLogs: Record<string, DayLog> | undefined,
+  activeExercises: readonly ExerciseDefinition[],
+  weekMondayKey: string,
+  streakRule: StreakRule,
+  requiredExercisesPerSession = DEFAULT_REQUIRED_EXERCISES,
+  upToDateKey?: string,
+): number {
+  if (!userLogs || activeExercises.length === 0) return 0;
+  let qualifyingDays = 0;
+  for (let offset = 0; offset < 7; offset++) {
+    const dayKey = shiftDateKey(weekMondayKey, offset);
+    if (upToDateKey && dayKey > upToDateKey) break;
+    if (doesDayQualifyForRule(userLogs[dayKey], activeExercises, streakRule, requiredExercisesPerSession)) {
+      qualifyingDays += 1;
+    }
+  }
+  return qualifyingDays;
+}
+
+export function resolveHoldLastState(input: {
+  baseline: number;
+  earnedIncrement: number;
+  currentLevel: number;
+  weeklyIncrement: number;
+  lastLeveledUpWeek: string | null;
+  currentWeekMon: string;
+  previousWeekCompletedTarget: number | null;
+  lastCompletedTarget: number | null;
+}): {
+  target: number;
+  earnedIncrement: number;
+  currentLevel: number;
+  lastLeveledUpWeek: string | null;
+  steppedBack: boolean;
+} {
+  const baseline = Math.max(1, input.baseline);
+  const currentEarned = Math.max(0, input.earnedIncrement);
+  const currentTarget = Math.max(1, baseline + currentEarned);
+
+  let targetToHold = currentTarget;
+  if (currentEarned > 0) {
+    if (
+      input.previousWeekCompletedTarget !== null &&
+      input.previousWeekCompletedTarget > 0 &&
+      input.previousWeekCompletedTarget < currentTarget
+    ) {
+      targetToHold = Math.max(baseline, input.previousWeekCompletedTarget);
+    } else if (
+      input.lastCompletedTarget !== null &&
+      input.lastCompletedTarget > 0 &&
+      input.lastCompletedTarget < currentTarget
+    ) {
+      targetToHold = Math.max(baseline, input.lastCompletedTarget);
+    } else if (input.lastLeveledUpWeek === input.currentWeekMon && input.weeklyIncrement > 0) {
+      targetToHold = Math.max(baseline, currentTarget - input.weeklyIncrement);
+    }
+  }
+
+  const steppedBack = targetToHold < currentTarget;
+  if (!steppedBack) {
+    return {
+      target: currentTarget,
+      earnedIncrement: currentEarned,
+      currentLevel: Math.max(0, input.currentLevel),
+      lastLeveledUpWeek: input.lastLeveledUpWeek,
+      steppedBack: false,
+    };
+  }
+
+  const nextEarned = Math.max(0, targetToHold - baseline);
+  const nextLevel =
+    input.weeklyIncrement > 0
+      ? Math.max(0, Math.round(nextEarned / input.weeklyIncrement))
+      : nextEarned > 0
+        ? Math.max(1, input.currentLevel - 1)
+        : 0;
+  const nextLeveledUpWeek =
+    input.lastLeveledUpWeek === input.currentWeekMon ? null : input.lastLeveledUpWeek;
+
+  return {
+    target: Math.max(1, baseline + nextEarned),
+    earnedIncrement: nextEarned,
+    currentLevel: nextLevel,
+    lastLeveledUpWeek: nextLeveledUpWeek,
+    steppedBack: true,
+  };
+}
+
+/**
+ * Single source of truth for resolving an exercise target on the server.
+ * Matches client `getUserExerciseTarget()` identically: uses persisted earned
+ * progression (`earnedIncrement` / `currentLevel`) so targets never climb
+ * blindly on missed weeks or while holding pace.
+ */
 export function computeTargetForDate(
   exercise: ExerciseDefinition,
-  userTarget: UserExerciseTarget | undefined,
-  fallbackJoinedAt: string,
-  dateKey: string,
+  userTarget: Partial<UserExerciseTarget> | undefined,
+  _fallbackJoinedAt: string,
+  _dateKey: string,
 ): number {
   const baseline = userTarget?.baseline ?? exercise.defaultBaseline;
-  const startedAt = userTarget?.startedAt ?? fallbackJoinedAt;
-  const weeks = getWeeksElapsed(startedAt, dateKey);
-  return Math.max(1, baseline + weeks * exercise.weeklyIncrement);
+  const earnedIncrement =
+    typeof userTarget?.earnedIncrement === 'number' && Number.isFinite(userTarget.earnedIncrement)
+      ? Math.max(0, Math.round(userTarget.earnedIncrement))
+      : typeof userTarget?.currentLevel === 'number' && Number.isFinite(userTarget.currentLevel)
+        ? Math.max(0, Math.round(userTarget.currentLevel)) * Math.max(0, exercise.weeklyIncrement)
+        : 0;
+  return Math.max(1, baseline + earnedIncrement);
+}
+
+export interface BarClubDbOptions {
+  now?: () => Date;
 }
 
 export class BarClubDb {
   private readonly db: DatabaseSync;
+  private readonly getNow: () => Date;
   private closed = false;
 
-  constructor(dbPath: string) {
+  constructor(dbPath: string, options: BarClubDbOptions = {}) {
+    this.getNow = options.now ?? (() => new Date());
     if (dbPath !== ':memory:') {
       fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
     }
@@ -551,7 +710,8 @@ export class BarClubDb {
   }
 
   private migrate(): void {
-    const nowIso = new Date().toISOString();
+    const nowDate = this.getNow();
+    const nowIso = nowDate.toISOString();
 
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS club_settings (
@@ -560,6 +720,7 @@ export class BarClubDb {
         schedule TEXT NOT NULL DEFAULT 'weekdays',
         streak_rule TEXT NOT NULL DEFAULT 'full',
         required_exercises_per_session INTEGER NOT NULL DEFAULT 3,
+        weekly_progression_min_days INTEGER NOT NULL DEFAULT 3,
         club_timezone TEXT NOT NULL DEFAULT 'Europe/Madrid',
         am_start TEXT NOT NULL DEFAULT '06:00',
         am_end TEXT NOT NULL DEFAULT '13:00',
@@ -611,6 +772,11 @@ export class BarClubDb {
         exercise_id TEXT NOT NULL REFERENCES exercises(id) ON DELETE CASCADE,
         baseline INTEGER NOT NULL,
         started_at TEXT NOT NULL,
+        current_level INTEGER NOT NULL DEFAULT 0,
+        earned_increment INTEGER NOT NULL DEFAULT 0,
+        hold_progression INTEGER NOT NULL DEFAULT 0,
+        last_evaluated_week TEXT NOT NULL DEFAULT '',
+        last_leveled_up_week TEXT,
         PRIMARY KEY (user_id, exercise_id)
       );
 
@@ -679,6 +845,10 @@ export class BarClubDb {
         `ALTER TABLE club_settings ADD COLUMN required_exercises_per_session INTEGER NOT NULL DEFAULT ${DEFAULT_REQUIRED_EXERCISES};`,
       ],
       [
+        'weekly_progression_min_days',
+        `ALTER TABLE club_settings ADD COLUMN weekly_progression_min_days INTEGER NOT NULL DEFAULT ${DEFAULT_WEEKLY_PROGRESSION_DAYS};`,
+      ],
+      [
         'club_timezone',
         `ALTER TABLE club_settings ADD COLUMN club_timezone TEXT NOT NULL DEFAULT '${DEFAULT_CLUB_TIMEZONE}';`,
       ],
@@ -722,6 +892,38 @@ export class BarClubDb {
       );
     }
 
+    const targetCols = this.db
+      .prepare('PRAGMA table_info(user_exercise_targets)')
+      .all() as unknown as Array<{ name: string }>;
+    const hadProgressionColumns = targetCols.some((c) => c.name === 'last_evaluated_week');
+    const targetMigrations: Array<[string, string]> = [
+      [
+        'current_level',
+        'ALTER TABLE user_exercise_targets ADD COLUMN current_level INTEGER NOT NULL DEFAULT 0;',
+      ],
+      [
+        'earned_increment',
+        'ALTER TABLE user_exercise_targets ADD COLUMN earned_increment INTEGER NOT NULL DEFAULT 0;',
+      ],
+      [
+        'hold_progression',
+        'ALTER TABLE user_exercise_targets ADD COLUMN hold_progression INTEGER NOT NULL DEFAULT 0;',
+      ],
+      [
+        'last_evaluated_week',
+        "ALTER TABLE user_exercise_targets ADD COLUMN last_evaluated_week TEXT NOT NULL DEFAULT '';",
+      ],
+      [
+        'last_leveled_up_week',
+        'ALTER TABLE user_exercise_targets ADD COLUMN last_leveled_up_week TEXT;',
+      ],
+    ];
+    for (const [col, sql] of targetMigrations) {
+      if (!targetCols.some((c) => c.name === col)) {
+        this.db.exec(sql);
+      }
+    }
+
     const existingSettings = this.db.prepare('SELECT * FROM club_settings WHERE id = 1').get() as
       | SettingsRow
       | undefined;
@@ -730,11 +932,12 @@ export class BarClubDb {
       this.db
         .prepare(
           `INSERT INTO club_settings
-            (id, club_name, schedule, streak_rule, required_exercises_per_session, club_timezone, am_start, am_end, pm_start, pm_end, night_start, night_end, pull_ups_target, hang_seconds_target, push_ups_target, invite_code, updated_at)
-           VALUES (1, 'SPBarOffice', 'weekdays', 'full', ?, ?, ?, ?, ?, ?, ?, ?, 5, 60, 10, '', ?)`,
+            (id, club_name, schedule, streak_rule, required_exercises_per_session, weekly_progression_min_days, club_timezone, am_start, am_end, pm_start, pm_end, night_start, night_end, pull_ups_target, hang_seconds_target, push_ups_target, invite_code, updated_at)
+           VALUES (1, 'SPBarOffice', 'weekdays', 'full', ?, ?, ?, ?, ?, ?, ?, ?, ?, 5, 60, 10, '', ?)`,
         )
         .run(
           DEFAULT_REQUIRED_EXERCISES,
+          DEFAULT_WEEKLY_PROGRESSION_DAYS,
           DEFAULT_CLUB_TIMEZONE,
           DEFAULT_SESSION_WINDOWS.am.start,
           DEFAULT_SESSION_WINDOWS.am.end,
@@ -775,18 +978,67 @@ export class BarClubDb {
       }
     }
 
+    const migratedSettings = this.getSettings(false);
+    const todayKey = getDateKeyInTimezone(nowDate, migratedSettings.clubTimezone);
+    const currentWeekMon = getStartOfWeekKey(todayKey);
+
+    // Smooth one-time backfill for existing pre-IDEA-007 target rows so active targets
+    // stay continuous on deploy (no sudden target drops or jumps) while historical
+    // exercise_logs.target_value snapshots remain completely untouched.
+    const uninitializedRows = this.db
+      .prepare(
+        `SELECT user_id, exercise_id, baseline, started_at
+         FROM user_exercise_targets
+         WHERE last_evaluated_week = ''`,
+      )
+      .all() as unknown as Array<{
+      user_id: string;
+      exercise_id: string;
+      baseline: number;
+      started_at: string;
+    }>;
+
+    if (uninitializedRows.length > 0) {
+      const allExMap = new Map(this.listExercises(true).map((e) => [e.id, e]));
+      const updateTarget = this.db.prepare(
+        `UPDATE user_exercise_targets
+         SET current_level = ?, earned_increment = ?, hold_progression = 0, last_evaluated_week = ?, last_leveled_up_week = NULL
+         WHERE user_id = ? AND exercise_id = ?`,
+      );
+      for (const row of uninitializedRows) {
+        const ex = allExMap.get(row.exercise_id);
+        const startMon = isValidDateKey(row.started_at)
+          ? getStartOfWeekKey(row.started_at)
+          : currentWeekMon;
+        const weeks =
+          !hadProgressionColumns && isValidDateKey(row.started_at)
+            ? getWeeksElapsed(row.started_at, todayKey)
+            : 0;
+        const inc = ex && ex.weeklyIncrement > 0 ? ex.weeklyIncrement : 0;
+        const level = inc > 0 ? weeks : 0;
+        const earned = inc > 0 ? weeks * inc : 0;
+        const evalWeek = currentWeekMon >= startMon ? currentWeekMon : startMon;
+        updateTarget.run(level, earned, evalWeek, row.user_id, row.exercise_id);
+      }
+    }
+
     // Ensure every existing user has user_exercise_targets rows for active exercises
     const users = this.db
       .prepare('SELECT id, joined_at FROM users')
       .all() as unknown as Array<{ id: string; joined_at: string }>;
     const exercises = this.listExercises(false);
     const insertTarget = this.db.prepare(
-      `INSERT OR IGNORE INTO user_exercise_targets (user_id, exercise_id, baseline, started_at)
-       VALUES (?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO user_exercise_targets
+        (user_id, exercise_id, baseline, started_at, current_level, earned_increment, hold_progression, last_evaluated_week, last_leveled_up_week)
+       VALUES (?, ?, ?, ?, 0, 0, 0, ?, NULL)`,
     );
     for (const user of users) {
+      const startMon = isValidDateKey(user.joined_at)
+        ? getStartOfWeekKey(user.joined_at)
+        : currentWeekMon;
+      const evalWeek = currentWeekMon >= startMon ? currentWeekMon : startMon;
       for (const ex of exercises) {
-        insertTarget.run(user.id, ex.id, ex.defaultBaseline, user.joined_at);
+        insertTarget.run(user.id, ex.id, ex.defaultBaseline, user.joined_at, evalWeek);
       }
     }
 
@@ -848,6 +1100,11 @@ export class BarClubDb {
       MIN_REQUIRED_EXERCISES,
       MAX_REQUIRED_EXERCISES,
     );
+    const weeklyProgressionMinDays = clampInt(
+      Number(row.weekly_progression_min_days ?? DEFAULT_WEEKLY_PROGRESSION_DAYS),
+      MIN_WEEKLY_PROGRESSION_DAYS,
+      MAX_WEEKLY_PROGRESSION_DAYS,
+    );
     const clubTimezone =
       typeof row.club_timezone === 'string' && isValidTimezone(row.club_timezone)
         ? row.club_timezone.trim()
@@ -876,6 +1133,7 @@ export class BarClubDb {
       schedule: row.schedule === 'everyday' ? 'everyday' : 'weekdays',
       streakRule,
       requiredExercisesPerSession,
+      weeklyProgressionMinDays,
       clubTimezone,
       sessionWindows,
       hasInviteCode: row.invite_code.trim().length > 0,
@@ -895,15 +1153,29 @@ export class BarClubDb {
     return row.invite_code.trim();
   }
 
-  updateSettings(patch: {
-    clubName?: string;
-    schedule?: StreakSchedule;
-    streakRule?: StreakRule;
-    requiredExercisesPerSession?: number;
-    clubTimezone?: string;
-    sessionWindows?: SessionWindows;
-    inviteCode?: string;
-  }): ClubSettingsRecord {
+  updateSettings(
+    patch: {
+      clubName?: string;
+      schedule?: StreakSchedule;
+      streakRule?: StreakRule;
+      requiredExercisesPerSession?: number;
+      weeklyProgressionMinDays?: number;
+      clubTimezone?: string;
+      sessionWindows?: SessionWindows;
+      inviteCode?: string;
+    },
+    now: Date = this.getNow(),
+  ): ClubSettingsRecord {
+    // Finalize any already-finished prior weeks under the previous rule before applying rule changes
+    if (
+      patch.weeklyProgressionMinDays !== undefined ||
+      patch.streakRule !== undefined ||
+      patch.requiredExercisesPerSession !== undefined ||
+      patch.clubTimezone !== undefined
+    ) {
+      this.syncWeeklyProgression(now);
+    }
+
     const current = this.getSettings(true);
     const clubName = (patch.clubName ?? current.clubName).trim().slice(0, 40) || 'SPBarOffice';
     const schedule: StreakSchedule =
@@ -923,6 +1195,15 @@ export class BarClubDb {
             MAX_REQUIRED_EXERCISES,
           )
         : current.requiredExercisesPerSession;
+    const weeklyProgressionMinDays =
+      patch.weeklyProgressionMinDays !== undefined &&
+      Number.isFinite(patch.weeklyProgressionMinDays)
+        ? clampInt(
+            patch.weeklyProgressionMinDays,
+            MIN_WEEKLY_PROGRESSION_DAYS,
+            MAX_WEEKLY_PROGRESSION_DAYS,
+          )
+        : current.weeklyProgressionMinDays;
     let clubTimezone = current.clubTimezone;
     if (patch.clubTimezone !== undefined) {
       if (!isValidTimezone(patch.clubTimezone)) {
@@ -942,7 +1223,7 @@ export class BarClubDb {
       patch.inviteCode !== undefined
         ? patch.inviteCode.trim().slice(0, 40)
         : (current.inviteCode ?? '');
-    const updatedAt = new Date().toISOString();
+    const updatedAt = now.toISOString();
 
     this.db
       .prepare(
@@ -951,6 +1232,7 @@ export class BarClubDb {
              schedule = ?,
              streak_rule = ?,
              required_exercises_per_session = ?,
+             weekly_progression_min_days = ?,
              club_timezone = ?,
              am_start = ?,
              am_end = ?,
@@ -967,6 +1249,7 @@ export class BarClubDb {
         schedule,
         streakRule,
         requiredExercisesPerSession,
+        weeklyProgressionMinDays,
         clubTimezone,
         sessionWindows.am.start,
         sessionWindows.am.end,
@@ -979,6 +1262,165 @@ export class BarClubDb {
       );
 
     return this.getSettings(true);
+  }
+
+  /**
+   * Lazily and atomically evaluates Monday weekly progression rollovers up through
+   * the current week in `clubTimezone`. Fast-paths to a single query during the week
+   * when all users are already synced.
+   */
+  syncWeeklyProgression(now: Date = this.getNow()): void {
+    const settings = this.getSettings(false);
+    const todayKey = getDateKeyInTimezone(now, settings.clubTimezone);
+    this.syncWeeklyProgressionForDateKey(todayKey);
+  }
+
+  syncWeeklyProgressionForDateKey(targetDateKey: string): void {
+    if (!isValidDateKey(targetDateKey)) return;
+    const targetWeekMon = getStartOfWeekKey(targetDateKey);
+
+    const pending = this.db
+      .prepare(
+        `SELECT 1 AS found
+         FROM user_exercise_targets
+         WHERE last_evaluated_week < ?
+         LIMIT 1`,
+      )
+      .get(targetWeekMon);
+    if (!pending) return;
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const settings = this.getSettings(false);
+      const allExercises = this.listExercises(true);
+      const activeExercises = allExercises.filter((e) => e.active);
+      const exById = new Map(allExercises.map((e) => [e.id, e]));
+
+      const staleRows = this.db
+        .prepare(
+          `SELECT user_id, exercise_id, baseline, started_at, current_level, earned_increment, hold_progression, last_evaluated_week, last_leveled_up_week
+           FROM user_exercise_targets
+           WHERE last_evaluated_week < ?`,
+        )
+        .all(targetWeekMon) as unknown as UserTargetRow[];
+
+      if (staleRows.length === 0) {
+        this.db.exec('COMMIT');
+        return;
+      }
+
+      const rowsByUser = new Map<string, UserTargetRow[]>();
+      for (const row of staleRows) {
+        let list = rowsByUser.get(row.user_id);
+        if (!list) {
+          list = [];
+          rowsByUser.set(row.user_id, list);
+        }
+        list.push(row);
+      }
+
+      const selectLogsStmt = this.db.prepare(
+        `SELECT date_key, slot, exercise_id, target_value, completed_at
+         FROM exercise_logs
+         WHERE user_id = ? AND completed = 1 AND date_key >= ? AND date_key < ?`,
+      );
+      const updateRowStmt = this.db.prepare(
+        `UPDATE user_exercise_targets
+         SET current_level = ?, earned_increment = ?, last_evaluated_week = ?, last_leveled_up_week = ?
+         WHERE user_id = ? AND exercise_id = ?`,
+      );
+
+      for (const [userId, rows] of rowsByUser.entries()) {
+        const states = rows.map((row) => {
+          const rawWeek = row.last_evaluated_week && isValidDateKey(row.last_evaluated_week)
+            ? row.last_evaluated_week
+            : isValidDateKey(row.started_at)
+              ? row.started_at
+              : targetWeekMon;
+          return {
+            exerciseId: row.exercise_id,
+            currentLevel: Math.max(0, Number(row.current_level ?? 0)),
+            earnedIncrement: Math.max(0, Number(row.earned_increment ?? 0)),
+            holdProgression: Number(row.hold_progression ?? 0) === 1,
+            evaluatedWeek: getStartOfWeekKey(rawWeek),
+            lastLeveledUpWeek: row.last_leveled_up_week ?? null,
+          };
+        });
+
+        let earliestWeek = targetWeekMon;
+        for (const st of states) {
+          if (st.evaluatedWeek < earliestWeek) {
+            earliestWeek = st.evaluatedWeek;
+          }
+        }
+
+        if (earliestWeek < targetWeekMon) {
+          const logRows = selectLogsStmt.all(userId, earliestWeek, targetWeekMon) as unknown as Array<{
+            date_key: string;
+            slot: string;
+            exercise_id: string;
+            target_value: number;
+            completed_at: string;
+          }>;
+
+          const userLogs: Record<string, DayLog> = {};
+          for (const lr of logRows) {
+            const slot = lr.slot as SessionPeriod;
+            if (slot !== 'am' && slot !== 'pm' && slot !== 'night') continue;
+            if (!userLogs[lr.date_key]) {
+              userLogs[lr.date_key] = createEmptyDayLog();
+            }
+            userLogs[lr.date_key][slot].exercises[lr.exercise_id] = {
+              completed: true,
+              target: lr.target_value,
+              completedAt: lr.completed_at,
+            };
+          }
+
+          let weekMon = earliestWeek;
+          while (weekMon < targetWeekMon) {
+            const nextWeekMon = shiftDateKey(weekMon, 7);
+            const qualifyingDays = countQualifyingDaysInWeek(
+              userLogs,
+              activeExercises,
+              weekMon,
+              settings.streakRule,
+              settings.requiredExercisesPerSession,
+            );
+            const earnedStepUp = qualifyingDays >= settings.weeklyProgressionMinDays;
+
+            for (const st of states) {
+              if (st.evaluatedWeek !== weekMon) continue;
+              const ex = exById.get(st.exerciseId);
+              if (earnedStepUp && !st.holdProgression && ex && ex.active && ex.weeklyIncrement > 0) {
+                st.earnedIncrement += ex.weeklyIncrement;
+                st.currentLevel += 1;
+                st.lastLeveledUpWeek = nextWeekMon;
+              }
+              st.evaluatedWeek = nextWeekMon;
+            }
+
+            weekMon = nextWeekMon;
+          }
+        }
+
+        for (const st of states) {
+          updateRowStmt.run(
+            st.currentLevel,
+            st.earnedIncrement,
+            st.evaluatedWeek,
+            st.lastLeveledUpWeek,
+            userId,
+            st.exerciseId,
+          );
+        }
+      }
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
   listExercises(includeInactive = true): ExerciseDefinition[] {
@@ -996,13 +1438,16 @@ export class BarClubDb {
     return row ? mapExerciseRow(row) : null;
   }
 
-  createExercise(input: {
-    name: string;
-    unit: ExerciseUnit;
-    defaultBaseline: number;
-    weeklyIncrement: number;
-    icon?: ExerciseIconKind;
-  }): ExerciseDefinition {
+  createExercise(
+    input: {
+      name: string;
+      unit: ExerciseUnit;
+      defaultBaseline: number;
+      weeklyIncrement: number;
+      icon?: ExerciseIconKind;
+    },
+    now: Date = this.getNow(),
+  ): ExerciseDefinition {
     const cleanName = input.name.trim().slice(0, 32);
     const baseSlug =
       cleanName
@@ -1029,8 +1474,10 @@ export class BarClubDb {
       : unit === 'seconds'
         ? 'hang'
         : 'generic';
-    const nowIso = new Date().toISOString();
-    const todayKey = getLocalTodayKey();
+    const nowIso = now.toISOString();
+    const settings = this.getSettings(false);
+    const todayKey = getDateKeyInTimezone(now, settings.clubTimezone);
+    const currentWeekMon = getStartOfWeekKey(todayKey);
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -1045,11 +1492,12 @@ export class BarClubDb {
       // Seed existing users with this new exercise starting this week
       const users = this.db.prepare('SELECT id FROM users').all() as unknown as Array<{ id: string }>;
       const insertTarget = this.db.prepare(
-        `INSERT OR IGNORE INTO user_exercise_targets (user_id, exercise_id, baseline, started_at)
-         VALUES (?, ?, ?, ?)`,
+        `INSERT OR IGNORE INTO user_exercise_targets
+          (user_id, exercise_id, baseline, started_at, current_level, earned_increment, hold_progression, last_evaluated_week, last_leveled_up_week)
+         VALUES (?, ?, ?, ?, 0, 0, 0, ?, NULL)`,
       );
       for (const u of users) {
-        insertTarget.run(u.id, id, defaultBaseline, todayKey);
+        insertTarget.run(u.id, id, defaultBaseline, todayKey, currentWeekMon);
       }
 
       this.db.exec('COMMIT');
@@ -1081,9 +1529,14 @@ export class BarClubDb {
       sortOrder?: number;
       active?: boolean;
     },
+    now: Date = this.getNow(),
   ): ExerciseDefinition | null {
     const existing = this.getExerciseById(id);
     if (!existing) return null;
+
+    if (patch.weeklyIncrement !== undefined || patch.active !== undefined) {
+      this.syncWeeklyProgression(now);
+    }
 
     const name = (patch.name ?? existing.name).trim().slice(0, 32) || existing.name;
     const unit: ExerciseUnit =
@@ -1106,7 +1559,9 @@ export class BarClubDb {
     }
 
     const restoring = active && !existing.active;
-    const todayKey = getLocalTodayKey();
+    const settings = this.getSettings(false);
+    const todayKey = getDateKeyInTimezone(now, settings.clubTimezone);
+    const currentWeekMon = getStartOfWeekKey(todayKey);
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -1122,11 +1577,12 @@ export class BarClubDb {
       if (restoring) {
         const users = this.db.prepare('SELECT id FROM users').all() as unknown as Array<{ id: string }>;
         const insertTarget = this.db.prepare(
-          `INSERT OR IGNORE INTO user_exercise_targets (user_id, exercise_id, baseline, started_at)
-           VALUES (?, ?, ?, ?)`,
+          `INSERT OR IGNORE INTO user_exercise_targets
+            (user_id, exercise_id, baseline, started_at, current_level, earned_increment, hold_progression, last_evaluated_week, last_leveled_up_week)
+           VALUES (?, ?, ?, ?, 0, 0, 0, ?, NULL)`,
         );
         for (const u of users) {
-          insertTarget.run(u.id, id, defaultBaseline, todayKey);
+          insertTarget.run(u.id, id, defaultBaseline, todayKey, currentWeekMon);
         }
       }
 
@@ -1146,11 +1602,72 @@ export class BarClubDb {
     return Number(row.count);
   }
 
-  private getAllUserTargetsMap(): Map<string, Record<string, UserExerciseTarget>> {
+  private getLatestCompletedTargetsMap(
+    currentWeekMon: string,
+    userId?: string,
+  ): {
+    latestAny: Map<string, number>;
+    latestBeforeWeek: Map<string, number>;
+  } {
+    const rows = userId
+      ? (this.db
+          .prepare(
+            `SELECT user_id, exercise_id, date_key, target_value
+             FROM exercise_logs
+             WHERE user_id = ? AND completed = 1 AND target_value > 0
+             ORDER BY date_key DESC, completed_at DESC`,
+          )
+          .all(userId) as unknown as Array<{
+          user_id: string;
+          exercise_id: string;
+          date_key: string;
+          target_value: number;
+        }>)
+      : (this.db
+          .prepare(
+            `SELECT user_id, exercise_id, date_key, target_value
+             FROM exercise_logs
+             WHERE completed = 1 AND target_value > 0
+             ORDER BY date_key DESC, completed_at DESC`,
+          )
+          .all() as unknown as Array<{
+          user_id: string;
+          exercise_id: string;
+          date_key: string;
+          target_value: number;
+        }>);
+
+    const latestAny = new Map<string, number>();
+    const latestBeforeWeek = new Map<string, number>();
+
+    for (const row of rows) {
+      const key = `${row.user_id}:${row.exercise_id}`;
+      if (!latestAny.has(key)) {
+        latestAny.set(key, row.target_value);
+      }
+      if (row.date_key < currentWeekMon && !latestBeforeWeek.has(key)) {
+        latestBeforeWeek.set(key, row.target_value);
+      }
+    }
+
+    return { latestAny, latestBeforeWeek };
+  }
+
+  private getCurrentWeekMondayKey(now: Date = this.getNow()): string {
+    const settings = this.getSettings(false);
+    return getStartOfWeekKey(getDateKeyInTimezone(now, settings.clubTimezone));
+  }
+
+  private getAllUserTargetsMap(now: Date = this.getNow()): Map<string, Record<string, UserExerciseTarget>> {
+    const currentWeekMon = this.getCurrentWeekMondayKey(now);
     const rows = this.db
-      .prepare('SELECT user_id, exercise_id, baseline, started_at FROM user_exercise_targets')
+      .prepare(
+        `SELECT user_id, exercise_id, baseline, started_at, current_level, earned_increment, hold_progression, last_evaluated_week, last_leveled_up_week
+         FROM user_exercise_targets`,
+      )
       .all() as unknown as UserTargetRow[];
 
+    const { latestAny, latestBeforeWeek } = this.getLatestCompletedTargetsMap(currentWeekMon);
     const map = new Map<string, Record<string, UserExerciseTarget>>();
     for (const row of rows) {
       let entry = map.get(row.user_id);
@@ -1158,26 +1675,51 @@ export class BarClubDb {
         entry = {};
         map.set(row.user_id, entry);
       }
+      const key = `${row.user_id}:${row.exercise_id}`;
       entry[row.exercise_id] = {
         baseline: row.baseline,
         startedAt: row.started_at,
+        currentLevel: Math.max(0, Number(row.current_level ?? 0)),
+        earnedIncrement: Math.max(0, Number(row.earned_increment ?? 0)),
+        holdProgression: Number(row.hold_progression ?? 0) === 1,
+        lastEvaluatedWeek: row.last_evaluated_week || getStartOfWeekKey(row.started_at),
+        lastLeveledUpWeek: row.last_leveled_up_week ?? null,
+        lastCompletedTarget: latestAny.get(key) ?? null,
+        previousWeekCompletedTarget: latestBeforeWeek.get(key) ?? null,
       };
     }
     return map;
   }
 
-  getUserTargets(userId: string): Record<string, UserExerciseTarget> {
+  getUserTargets(userId: string, now: Date = this.getNow()): Record<string, UserExerciseTarget> {
+    const currentWeekMon = this.getCurrentWeekMondayKey(now);
     const rows = this.db
-      .prepare('SELECT exercise_id, baseline, started_at FROM user_exercise_targets WHERE user_id = ?')
+      .prepare(
+        `SELECT exercise_id, baseline, started_at, current_level, earned_increment, hold_progression, last_evaluated_week, last_leveled_up_week
+         FROM user_exercise_targets
+         WHERE user_id = ?`,
+      )
       .all(userId) as unknown as Array<Omit<UserTargetRow, 'user_id'>>;
+    const { latestAny, latestBeforeWeek } = this.getLatestCompletedTargetsMap(currentWeekMon, userId);
     const targets: Record<string, UserExerciseTarget> = {};
     for (const row of rows) {
-      targets[row.exercise_id] = { baseline: row.baseline, startedAt: row.started_at };
+      const key = `${userId}:${row.exercise_id}`;
+      targets[row.exercise_id] = {
+        baseline: row.baseline,
+        startedAt: row.started_at,
+        currentLevel: Math.max(0, Number(row.current_level ?? 0)),
+        earnedIncrement: Math.max(0, Number(row.earned_increment ?? 0)),
+        holdProgression: Number(row.hold_progression ?? 0) === 1,
+        lastEvaluatedWeek: row.last_evaluated_week || getStartOfWeekKey(row.started_at),
+        lastLeveledUpWeek: row.last_leveled_up_week ?? null,
+        lastCompletedTarget: latestAny.get(key) ?? null,
+        previousWeekCompletedTarget: latestBeforeWeek.get(key) ?? null,
+      };
     }
     return targets;
   }
 
-  listPublicUsers(): PublicUser[] {
+  listPublicUsers(now: Date = this.getNow()): PublicUser[] {
     const rows = this.db
       .prepare(
         `SELECT id, username, display_name, role, color, is_admin, joined_at, hidden_exercise_ids
@@ -1186,7 +1728,7 @@ export class BarClubDb {
       )
       .all() as unknown as Omit<UserRow, 'password_hash'>[];
 
-    const targetMap = this.getAllUserTargetsMap();
+    const targetMap = this.getAllUserTargetsMap(now);
     return rows.map((row) => ({
       id: row.id,
       username: row.username,
@@ -1220,34 +1762,39 @@ export class BarClubDb {
     return uniqueClean;
   }
 
-  getUserByUsername(username: string): InternalUser | null {
+  getUserByUsername(username: string, now: Date = this.getNow()): InternalUser | null {
     const row = this.db
       .prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE')
       .get(username) as unknown as UserRow | undefined;
-    return row ? this.mapInternalUser(row) : null;
+    return row ? this.mapInternalUser(row, now) : null;
   }
 
-  getUserById(id: string): InternalUser | null {
+  getUserById(id: string, now: Date = this.getNow()): InternalUser | null {
     const row = this.db
       .prepare('SELECT * FROM users WHERE id = ?')
       .get(id) as unknown as UserRow | undefined;
-    return row ? this.mapInternalUser(row) : null;
+    return row ? this.mapInternalUser(row, now) : null;
   }
 
-  createUser(input: {
-    id?: string;
-    username: string;
-    displayName: string;
-    role: string;
-    color: string;
-    passwordHash: string;
-    joinedAt?: string;
-    forceAdmin?: boolean;
-    baselines?: Record<string, number>;
-    hiddenExerciseIds?: string[];
-  }): PublicUser {
-    const nowIso = new Date().toISOString();
-    const joinedAt = input.joinedAt ?? getLocalTodayKey();
+  createUser(
+    input: {
+      id?: string;
+      username: string;
+      displayName: string;
+      role: string;
+      color: string;
+      passwordHash: string;
+      joinedAt?: string;
+      forceAdmin?: boolean;
+      baselines?: Record<string, number>;
+      hiddenExerciseIds?: string[];
+    },
+    now: Date = this.getNow(),
+  ): PublicUser {
+    const nowIso = now.toISOString();
+    const settings = this.getSettings(false);
+    const joinedAt = input.joinedAt ?? getDateKeyInTimezone(now, settings.clubTimezone);
+    const startWeekMon = getStartOfWeekKey(joinedAt);
     const id = input.id ?? `u_${crypto.randomBytes(6).toString('hex')}`;
     const activeExercises = this.listExercises(false);
     const hiddenExerciseIds = input.hiddenExerciseIds
@@ -1279,8 +1826,9 @@ export class BarClubDb {
         );
 
       const insertTarget = this.db.prepare(
-        `INSERT INTO user_exercise_targets (user_id, exercise_id, baseline, started_at)
-         VALUES (?, ?, ?, ?)`,
+        `INSERT INTO user_exercise_targets
+          (user_id, exercise_id, baseline, started_at, current_level, earned_increment, hold_progression, last_evaluated_week, last_leveled_up_week)
+         VALUES (?, ?, ?, ?, 0, 0, 0, ?, NULL)`,
       );
       const targets: Record<string, UserExerciseTarget> = {};
       for (const ex of activeExercises) {
@@ -1289,8 +1837,18 @@ export class BarClubDb {
           typeof chosen === 'number' && Number.isFinite(chosen)
             ? clampInt(chosen, 1, 600)
             : ex.defaultBaseline;
-        insertTarget.run(id, ex.id, baseline, joinedAt);
-        targets[ex.id] = { baseline, startedAt: joinedAt };
+        insertTarget.run(id, ex.id, baseline, joinedAt, startWeekMon);
+        targets[ex.id] = {
+          baseline,
+          startedAt: joinedAt,
+          currentLevel: 0,
+          earnedIncrement: 0,
+          holdProgression: false,
+          lastEvaluatedWeek: startWeekMon,
+          lastLeveledUpWeek: null,
+          lastCompletedTarget: null,
+          previousWeekCompletedTarget: null,
+        };
       }
 
       this.db.exec('COMMIT');
@@ -1322,8 +1880,10 @@ export class BarClubDb {
       baselines?: Record<string, number>;
       hiddenExerciseIds?: string[];
     },
+    now: Date = this.getNow(),
   ): PublicUser | null {
-    const existing = this.getUserById(userId);
+    this.syncWeeklyProgression(now);
+    const existing = this.getUserById(userId, now);
     if (!existing) return null;
 
     const displayName = (patch.displayName ?? existing.name).trim().slice(0, 32) || existing.name;
@@ -1334,6 +1894,7 @@ export class BarClubDb {
       patch.hiddenExerciseIds !== undefined
         ? this.sanitizeAndValidateHiddenExercises(patch.hiddenExerciseIds)
         : existing.hiddenExerciseIds;
+    const currentWeekMon = this.getCurrentWeekMondayKey(now);
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -1356,14 +1917,15 @@ export class BarClubDb {
         const exercises = this.listExercises(true);
         const validIds = new Set(exercises.map((e) => e.id));
         const upsertTarget = this.db.prepare(
-          `INSERT INTO user_exercise_targets (user_id, exercise_id, baseline, started_at)
-           VALUES (?, ?, ?, ?)
+          `INSERT INTO user_exercise_targets
+            (user_id, exercise_id, baseline, started_at, current_level, earned_increment, hold_progression, last_evaluated_week, last_leveled_up_week)
+           VALUES (?, ?, ?, ?, 0, 0, 0, ?, NULL)
            ON CONFLICT(user_id, exercise_id) DO UPDATE SET
              baseline = excluded.baseline`,
         );
         for (const [exId, val] of Object.entries(patch.baselines)) {
           if (!validIds.has(exId) || typeof val !== 'number' || !Number.isFinite(val)) continue;
-          upsertTarget.run(userId, exId, clampInt(val, 1, 600), existing.joinedAt);
+          upsertTarget.run(userId, exId, clampInt(val, 1, 600), existing.joinedAt, currentWeekMon);
         }
       }
 
@@ -1381,8 +1943,167 @@ export class BarClubDb {
       color,
       isAdmin: existing.isAdmin,
       joinedAt: existing.joinedAt,
-      targets: this.getUserTargets(userId),
+      targets: this.getUserTargets(userId, now),
       hiddenExerciseIds,
+    };
+  }
+
+  /**
+   * Lets a member hold/step back to their last completed numbers, step down one
+   * increment, or resume earned Monday progression — either globally across all
+   * active workouts or for one specific exercise.
+   */
+  updateUserProgression(
+    userId: string,
+    input: {
+      action: ProgressionAction;
+      exerciseId?: string;
+    },
+    now: Date = this.getNow(),
+  ): PublicUser | null {
+    this.syncWeeklyProgression(now);
+    const existing = this.getUserById(userId, now);
+    if (!existing) return null;
+
+    const settings = this.getSettings(false);
+    const todayKey = getDateKeyInTimezone(now, settings.clubTimezone);
+    const currentWeekMon = getStartOfWeekKey(todayKey);
+
+    let targetExercises: ExerciseDefinition[];
+    if (input.exerciseId) {
+      const ex = this.getExerciseById(input.exerciseId);
+      if (!ex) {
+        throw new Error('EXERCISE_NOT_FOUND');
+      }
+      targetExercises = [ex];
+    } else {
+      const activeExercises = this.listExercises(false);
+      targetExercises =
+        input.action === 'resume'
+          ? activeExercises
+          : activeExercises.filter((ex) => {
+              const t = existing.targets[ex.id];
+              return ex.weeklyIncrement > 0 || (t && (t.earnedIncrement > 0 || t.holdProgression));
+            });
+    }
+
+    const { latestAny, latestBeforeWeek } = this.getLatestCompletedTargetsMap(
+      currentWeekMon,
+      userId,
+    );
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const ensureRow = this.db.prepare(
+        `INSERT OR IGNORE INTO user_exercise_targets
+          (user_id, exercise_id, baseline, started_at, current_level, earned_increment, hold_progression, last_evaluated_week, last_leveled_up_week)
+         VALUES (?, ?, ?, ?, 0, 0, 0, ?, NULL)`,
+      );
+      const selectRow = this.db.prepare(
+        `SELECT baseline, started_at, current_level, earned_increment, hold_progression, last_evaluated_week, last_leveled_up_week
+         FROM user_exercise_targets
+         WHERE user_id = ? AND exercise_id = ?`,
+      );
+      const updateRow = this.db.prepare(
+        `UPDATE user_exercise_targets
+         SET current_level = ?, earned_increment = ?, hold_progression = ?, last_evaluated_week = ?, last_leveled_up_week = ?
+         WHERE user_id = ? AND exercise_id = ?`,
+      );
+
+      for (const ex of targetExercises) {
+        ensureRow.run(userId, ex.id, ex.defaultBaseline, existing.joinedAt, currentWeekMon);
+        const row = selectRow.get(userId, ex.id) as unknown as Omit<UserTargetRow, 'user_id' | 'exercise_id'>;
+
+        const baseline = row.baseline;
+        const currentLevel = Math.max(0, Number(row.current_level ?? 0));
+        const earnedIncrement = Math.max(0, Number(row.earned_increment ?? 0));
+        const lastEvaluatedWeek =
+          row.last_evaluated_week && row.last_evaluated_week >= currentWeekMon
+            ? row.last_evaluated_week
+            : currentWeekMon;
+        const lastLeveledUpWeek = row.last_leveled_up_week ?? null;
+        const key = `${userId}:${ex.id}`;
+        const lastCompletedTarget = latestAny.get(key) ?? null;
+        const previousWeekCompletedTarget = latestBeforeWeek.get(key) ?? null;
+
+        if (input.action === 'resume') {
+          updateRow.run(
+            currentLevel,
+            earnedIncrement,
+            0,
+            lastEvaluatedWeek,
+            lastLeveledUpWeek,
+            userId,
+            ex.id,
+          );
+        } else if (input.action === 'hold_current') {
+          updateRow.run(
+            currentLevel,
+            earnedIncrement,
+            1,
+            lastEvaluatedWeek,
+            lastLeveledUpWeek,
+            userId,
+            ex.id,
+          );
+        } else if (input.action === 'hold_last') {
+          const resolved = resolveHoldLastState({
+            baseline,
+            earnedIncrement,
+            currentLevel,
+            weeklyIncrement: ex.weeklyIncrement,
+            lastLeveledUpWeek,
+            currentWeekMon,
+            previousWeekCompletedTarget,
+            lastCompletedTarget,
+          });
+          updateRow.run(
+            resolved.currentLevel,
+            resolved.earnedIncrement,
+            1,
+            lastEvaluatedWeek,
+            resolved.lastLeveledUpWeek,
+            userId,
+            ex.id,
+          );
+        } else {
+          // step_back: drop 1 weekly increment (floored at baseline) and hold
+          const step = ex.weeklyIncrement > 0 ? ex.weeklyIncrement : 1;
+          const nextEarned = Math.max(0, earnedIncrement - step);
+          const nextLevel =
+            ex.weeklyIncrement > 0
+              ? Math.max(0, Math.round(nextEarned / ex.weeklyIncrement))
+              : Math.max(0, currentLevel - 1);
+          const nextLeveledUpWeek =
+            lastLeveledUpWeek === currentWeekMon ? null : lastLeveledUpWeek;
+          updateRow.run(
+            nextLevel,
+            nextEarned,
+            1,
+            lastEvaluatedWeek,
+            nextLeveledUpWeek,
+            userId,
+            ex.id,
+          );
+        }
+      }
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return {
+      id: existing.id,
+      username: existing.username,
+      name: existing.name,
+      role: existing.role,
+      color: existing.color,
+      isAdmin: existing.isAdmin,
+      joinedAt: existing.joinedAt,
+      targets: this.getUserTargets(userId, now),
+      hiddenExerciseIds: existing.hiddenExerciseIds,
     };
   }
 
@@ -1454,7 +2175,7 @@ export class BarClubDb {
         color: row.color,
         isAdmin: row.is_admin === 1,
         joinedAt: row.joined_at,
-        targets: this.getUserTargets(row.id),
+        targets: this.getUserTargets(row.id, now),
         hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
       },
       expiresAt,
@@ -1550,10 +2271,12 @@ export class BarClubDb {
     dateKey: string,
     slot: SessionPeriod,
     checks: Record<string, boolean>,
-    now: Date = new Date(),
+    now: Date = this.getNow(),
   ): DayLog {
+    this.syncWeeklyProgression(now);
     const exercises = this.listExercises(true);
     const byId = new Map(exercises.map((e) => [e.id, e]));
+    const freshTargets = this.getUserTargets(user.id, now);
     const existing = this.getUserDayLog(user.id, dateKey);
     const nowIso = now.toISOString();
 
@@ -1578,7 +2301,7 @@ export class BarClubDb {
         const targetValue =
           prevEntry?.completed && prevEntry.target > 0
             ? prevEntry.target
-            : computeTargetForDate(ex, user.targets[exId], user.joinedAt, dateKey);
+            : computeTargetForDate(ex, freshTargets[exId] ?? user.targets[exId], user.joinedAt, dateKey);
         const completedAt = prevEntry?.completedAt ?? nowIso;
 
         insertStmt.run(user.id, dateKey, slot, exId, targetValue, completedAt);
@@ -1595,18 +2318,21 @@ export class BarClubDb {
 
   /**
    * Replaces a user's logged exercises for a given date across AM, PM, and Night.
-   * Snapshots each exercise's progressive weekly target at log time so historical
-   * volume stays accurate even if baselines change later.
+   * Snapshots each exercise's earned weekly target at log time so historical
+   * volume stays accurate even if baselines or progression rules change later.
    */
   replaceUserDayLog(
     user: PublicUser,
     dateKey: string,
     payload: Record<SessionPeriod, Record<string, boolean>>,
+    now: Date = this.getNow(),
   ): DayLog {
+    this.syncWeeklyProgressionForDateKey(dateKey);
     const exercises = this.listExercises(true);
     const byId = new Map(exercises.map((e) => [e.id, e]));
+    const freshTargets = this.getUserTargets(user.id, now);
     const existing = this.getUserDayLog(user.id, dateKey);
-    const nowIso = new Date().toISOString();
+    const nowIso = now.toISOString();
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -1632,7 +2358,7 @@ export class BarClubDb {
           const targetValue =
             prevEntry?.completed && prevEntry.target > 0
               ? prevEntry.target
-              : computeTargetForDate(ex, user.targets[exId], user.joinedAt, dateKey);
+              : computeTargetForDate(ex, freshTargets[exId] ?? user.targets[exId], user.joinedAt, dateKey);
           const completedAt = prevEntry?.completedAt ?? nowIso;
 
           insertStmt.run(user.id, dateKey, slot, exId, targetValue, completedAt);
@@ -1756,7 +2482,7 @@ export class BarClubDb {
     }));
   }
 
-  listUsersWithPushSubscriptions(): PublicUser[] {
+  listUsersWithPushSubscriptions(now: Date = this.getNow()): PublicUser[] {
     const rows = this.db
       .prepare(
         `SELECT DISTINCT u.id, u.username, u.display_name, u.role, u.color, u.is_admin, u.joined_at, u.hidden_exercise_ids
@@ -1765,7 +2491,7 @@ export class BarClubDb {
       )
       .all() as unknown as Array<Omit<UserRow, 'password_hash'>>;
 
-    const targetMap = this.getAllUserTargetsMap();
+    const targetMap = this.getAllUserTargetsMap(now);
     return rows.map((row) => ({
       id: row.id,
       username: row.username,
@@ -1905,7 +2631,7 @@ export class BarClubDb {
       .run(userId, dateKey, slot, new Date().toISOString());
   }
 
-  private mapInternalUser(row: UserRow): InternalUser {
+  private mapInternalUser(row: UserRow, now: Date = this.getNow()): InternalUser {
     return {
       id: row.id,
       username: row.username,
@@ -1915,7 +2641,7 @@ export class BarClubDb {
       passwordHash: row.password_hash,
       isAdmin: row.is_admin === 1,
       joinedAt: row.joined_at,
-      targets: this.getUserTargets(row.id),
+      targets: this.getUserTargets(row.id, now),
       hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
     };
   }

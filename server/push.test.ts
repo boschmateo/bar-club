@@ -276,4 +276,72 @@ describe('Web Push Reminders & Scheduler', () => {
       db.close();
     }
   });
+
+  it('sends push targets matching earned weekly progression, missed flat weeks, and held numbers (IDEA-007)', async () => {
+    let clock = new Date('2026-11-30T09:00:00Z'); // Mon Nov 30, 10:00 Madrid
+    const db = new BarClubDb(':memory:', { now: () => clock });
+    const sentMessages: Array<{ payload: { title: string; body: string; tag: string } }> = [];
+    const pushService = new PushService(db, async (_sub, rawPayload) => {
+      sentMessages.push({
+        payload: JSON.parse(rawPayload) as { title: string; body: string; tag: string },
+      });
+    });
+
+    try {
+      const user = db.createUser(
+        {
+          username: 'roger',
+          displayName: 'Roger',
+          role: 'Data Eng',
+          color: '#1D5CE0',
+          passwordHash: 'scrypt$00$00',
+          forceAdmin: true,
+          joinedAt: '2026-11-30',
+          baselines: { pull_ups: 5, dead_hang: 60, push_ups: 10 },
+        },
+        clock,
+      );
+      db.upsertPushSubscription({
+        userId: user.id,
+        endpoint: 'https://web.push.apple.com/prog-push',
+        p256dh: 'p256',
+        auth: 'auth',
+        timezone: 'Europe/Madrid',
+      });
+      db.upsertReminderPreferences(user.id, {
+        enabled: true,
+        timezone: 'Europe/Madrid',
+        amEnabled: true,
+        amTime: '10:30',
+        pmEnabled: false,
+        nightEnabled: false,
+        weekdaysOnly: true,
+      });
+
+      const all3 = { pull_ups: true, dead_hang: true, push_ups: true };
+      // Week 1 (Nov 30 - Dec 6): complete 3 qualifying days (meets default threshold 3)
+      db.replaceUserDayLog(user, '2026-11-30', { am: all3, pm: all3, night: all3 }, clock);
+      db.replaceUserDayLog(user, '2026-12-01', { am: all3, pm: all3, night: all3 }, clock);
+      db.replaceUserDayLog(user, '2026-12-02', { am: all3, pm: all3, night: all3 }, clock);
+
+      // Week 2 Monday (Dec 7, 10:32 Madrid = 09:32 UTC) -> earned +1/+5s/+1 -> 6x, 65s, 11x
+      clock = new Date('2026-12-07T09:32:00Z');
+      expect(await pushService.evaluateDueReminders(clock)).toBe(1);
+      expect(sentMessages[0].payload.body).toContain('6× Pull-ups · 65s Dead Hang · 11× Push-ups');
+
+      // Week 2 missed (0 logs!) -> Week 3 Monday (Dec 14, 10:32 Madrid) MUST stay flat at 6x, 65s, 11x!
+      clock = new Date('2026-12-14T09:32:00Z');
+      expect(await pushService.evaluateDueReminders(clock)).toBe(1);
+      expect(sentMessages[1].payload.body).toContain('6× Pull-ups · 65s Dead Hang · 11× Push-ups');
+
+      // User taps "Stay at last numbers" -> drops back to last completed (5x, 60s, 10x) and holds!
+      db.updateUserProgression(user.id, { action: 'hold_last' }, clock);
+      const testRes = await pushService.sendTestNotification(user, clock);
+      expect(testRes.sent).toBe(1);
+      expect(sentMessages[2].payload.body).toContain('5× Pull-ups · 60s Dead Hang · 10× Push-ups');
+    } finally {
+      pushService.stop();
+      db.close();
+    }
+  });
 });

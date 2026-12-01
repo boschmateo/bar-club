@@ -3,6 +3,7 @@ import type {
   ClubSettings,
   DayLog,
   ExerciseDefinition,
+  ExerciseStepBackPreview,
   ExerciseUnit,
   LeaderboardPeriod,
   Member,
@@ -13,6 +14,8 @@ import type {
   StreakRule,
   StreakSchedule,
   TeamTotals,
+  WeeklyLevelUpItem,
+  WeeklyProgressionStatus,
 } from '../types';
 import { SESSION_PERIODS } from '../types';
 import {
@@ -61,19 +64,102 @@ export function getWeeksElapsed(startedAt: string, dateKey: string): number {
   return Math.max(0, Math.floor(diffDays / 7));
 }
 
+export const DEFAULT_WEEKLY_PROGRESSION_DAYS = 3;
+export const MIN_WEEKLY_PROGRESSION_DAYS = 1;
+export const MAX_WEEKLY_PROGRESSION_DAYS = 7;
+
+export function getEffectiveWeeklyProgressionDays(
+  weeklyProgressionMinDays = DEFAULT_WEEKLY_PROGRESSION_DAYS,
+): number {
+  const raw = Number.isFinite(weeklyProgressionMinDays)
+    ? Math.round(weeklyProgressionMinDays)
+    : DEFAULT_WEEKLY_PROGRESSION_DAYS;
+  return Math.max(MIN_WEEKLY_PROGRESSION_DAYS, Math.min(MAX_WEEKLY_PROGRESSION_DAYS, raw));
+}
+
 export function getUserExerciseTarget(
   member: Member | null,
   exercise: ExerciseDefinition,
   dateKey: string,
-): { target: number; baseline: number; weekNumber: number } {
+): {
+  target: number;
+  baseline: number;
+  weekNumber: number;
+  level: number;
+  earnedIncrement: number;
+  isHolding: boolean;
+  leveledUpThisWeek: boolean;
+  lastCompletedTarget: number | null;
+  previousWeekCompletedTarget: number | null;
+} {
   const userTarget = member?.targets?.[exercise.id];
   const baseline = userTarget?.baseline ?? exercise.defaultBaseline;
   const startedAt = userTarget?.startedAt ?? member?.joinedAt ?? dateKey;
   const weeks = getWeeksElapsed(startedAt, dateKey);
+  const earnedIncrement =
+    typeof userTarget?.earnedIncrement === 'number' && Number.isFinite(userTarget.earnedIncrement)
+      ? Math.max(0, Math.round(userTarget.earnedIncrement))
+      : typeof userTarget?.currentLevel === 'number' && Number.isFinite(userTarget.currentLevel)
+        ? Math.max(0, Math.round(userTarget.currentLevel)) * Math.max(0, exercise.weeklyIncrement)
+        : 0;
+  const level =
+    typeof userTarget?.currentLevel === 'number' && Number.isFinite(userTarget.currentLevel)
+      ? Math.max(0, Math.round(userTarget.currentLevel))
+      : exercise.weeklyIncrement > 0
+        ? Math.max(0, Math.round(earnedIncrement / exercise.weeklyIncrement))
+        : 0;
+  const currentWeekMon = getStartOfWeekKey(dateKey);
+  const leveledUpThisWeek = Boolean(
+    userTarget?.lastLeveledUpWeek && userTarget.lastLeveledUpWeek === currentWeekMon,
+  );
   return {
-    target: Math.max(1, baseline + weeks * exercise.weeklyIncrement),
+    target: Math.max(1, baseline + earnedIncrement),
     baseline,
     weekNumber: weeks + 1,
+    level,
+    earnedIncrement,
+    isHolding: Boolean(userTarget?.holdProgression),
+    leveledUpThisWeek,
+    lastCompletedTarget: userTarget?.lastCompletedTarget ?? null,
+    previousWeekCompletedTarget: userTarget?.previousWeekCompletedTarget ?? null,
+  };
+}
+
+/**
+ * Mirrors server `resolveHoldLastState()` identically so UI buttons can show
+ * the exact target a user will step back to (or stay at) when tapping
+ * "Stay at last numbers".
+ */
+export function resolveHoldLastTarget(
+  member: Member | null,
+  exercise: ExerciseDefinition,
+  todayKey: string,
+): { currentTarget: number; holdTarget: number; willStepBack: boolean } {
+  const info = getUserExerciseTarget(member, exercise, todayKey);
+  let holdTarget = info.target;
+
+  if (info.earnedIncrement > 0) {
+    if (
+      info.previousWeekCompletedTarget !== null &&
+      info.previousWeekCompletedTarget > 0 &&
+      info.previousWeekCompletedTarget < info.target
+    ) {
+      holdTarget = Math.max(info.baseline, info.previousWeekCompletedTarget);
+    } else if (
+      info.lastCompletedTarget !== null &&
+      info.lastCompletedTarget > 0 &&
+      info.lastCompletedTarget < info.target
+    ) {
+      holdTarget = Math.max(info.baseline, info.lastCompletedTarget);
+    } else if (info.leveledUpThisWeek && exercise.weeklyIncrement > 0) {
+      holdTarget = Math.max(info.baseline, info.target - exercise.weeklyIncrement);
+    }
+  }
+
+  return {
+    currentTarget: info.target,
+    holdTarget,
+    willStepBack: holdTarget < info.target,
   };
 }
 
@@ -232,6 +318,156 @@ export function doesDayQualifyForStreak(
   if (rule === 'full') return completed === 3;
   if (rule === 'two') return completed >= 2;
   return completed >= 1;
+}
+
+export function countQualifyingDaysInWeek(
+  memberLogs: Record<string, DayLog> | undefined,
+  activeExercises: ExerciseDefinition[],
+  weekMondayKey: string,
+  settings: ClubSettings,
+  upToDateKey?: string,
+): number {
+  if (!memberLogs || activeExercises.length === 0) return 0;
+  const requiredPerSession = settings.requiredExercisesPerSession ?? DEFAULT_REQUIRED_EXERCISES;
+  let qualifyingDays = 0;
+  for (let offset = 0; offset < 7; offset++) {
+    const dayKey = addDays(weekMondayKey, offset);
+    if (upToDateKey && dayKey > upToDateKey) break;
+    if (
+      doesDayQualifyForStreak(
+        memberLogs[dayKey],
+        activeExercises,
+        settings.streakRule,
+        requiredPerSession,
+      )
+    ) {
+      qualifyingDays += 1;
+    }
+  }
+  return qualifyingDays;
+}
+
+export function computeWeeklyProgressionStatus(
+  member: Member,
+  exercises: ExerciseDefinition[],
+  memberLogs: Record<string, DayLog> | undefined,
+  todayKey: string,
+  settings: ClubSettings,
+): WeeklyProgressionStatus {
+  const activeExercises = getActiveExercises(exercises);
+  const weekMondayKey = getStartOfWeekKey(todayKey);
+  const weekSundayKey = addDays(weekMondayKey, 6);
+  const nextMondayKey = addDays(weekMondayKey, 7);
+  const requiredDays = getEffectiveWeeklyProgressionDays(settings.weeklyProgressionMinDays);
+  const requiredPerSession = settings.requiredExercisesPerSession ?? DEFAULT_REQUIRED_EXERCISES;
+
+  const qualifyingDays = countQualifyingDaysInWeek(
+    memberLogs,
+    activeExercises,
+    weekMondayKey,
+    settings,
+    todayKey,
+  );
+  const remainingDays = Math.max(0, requiredDays - qualifyingDays);
+  const unlocked = qualifyingDays >= requiredDays;
+
+  // Count how many days remain in this Mon..Sun week that haven't qualified yet (including today if not yet qualified)
+  let remainingOpportunityDays = 0;
+  for (let offset = 0; offset < 7; offset++) {
+    const dayKey = addDays(weekMondayKey, offset);
+    if (dayKey < todayKey) continue;
+    if (dayKey === todayKey) {
+      const todayDone = doesDayQualifyForStreak(
+        memberLogs?.[todayKey],
+        activeExercises,
+        settings.streakRule,
+        requiredPerSession,
+      );
+      if (!todayDone) remainingOpportunityDays += 1;
+    } else {
+      remainingOpportunityDays += 1;
+    }
+  }
+  const canStillUnlockThisWeek = unlocked || qualifyingDays + remainingOpportunityDays >= requiredDays;
+
+  const progressingExercises = activeExercises.filter((ex) => {
+    const info = getUserExerciseTarget(member, ex, todayKey);
+    return ex.weeklyIncrement > 0 || info.earnedIncrement > 0 || info.isHolding;
+  });
+
+  let holdingCount = 0;
+  let leveledUpThisWeek = false;
+  const stepBackPreviews: ExerciseStepBackPreview[] = [];
+
+  for (const ex of progressingExercises) {
+    const info = getUserExerciseTarget(member, ex, todayKey);
+    if (info.isHolding) holdingCount += 1;
+    if (info.leveledUpThisWeek && !info.isHolding) leveledUpThisWeek = true;
+    const resolved = resolveHoldLastTarget(member, ex, todayKey);
+    stepBackPreviews.push({
+      exerciseId: ex.id,
+      exerciseName: ex.name,
+      unit: ex.unit,
+      currentTarget: resolved.currentTarget,
+      holdTarget: resolved.holdTarget,
+      willStepBack: resolved.willStepBack,
+    });
+  }
+
+  const progressingCount = progressingExercises.length;
+  const allHolding = progressingCount > 0 && holdingCount === progressingCount;
+  const someHolding = holdingCount > 0;
+  const hasStepBackTarget = stepBackPreviews.some((p) => p.willStepBack);
+
+  return {
+    weekMondayKey,
+    weekSundayKey,
+    nextMondayKey,
+    qualifyingDays,
+    requiredDays,
+    remainingDays,
+    unlocked,
+    canStillUnlockThisWeek,
+    leveledUpThisWeek,
+    allHolding,
+    someHolding,
+    holdingCount,
+    progressingCount,
+    hasStepBackTarget,
+    stepBackPreviews,
+  };
+}
+
+/**
+ * Returns the active exercises that earned a Monday level-up in `todayKey`'s week
+ * (excluding held or flat exercises), along with their previous and new targets.
+ */
+export function getWeeklyLevelUpItems(
+  member: Member | null,
+  exercises: ExerciseDefinition[],
+  todayKey: string,
+): WeeklyLevelUpItem[] {
+  if (!member) return [];
+  const activeExercises = getActiveExercises(exercises);
+  const items: WeeklyLevelUpItem[] = [];
+
+  for (const exercise of activeExercises) {
+    if (exercise.weeklyIncrement <= 0) continue;
+    const info = getUserExerciseTarget(member, exercise, todayKey);
+    if (info.isHolding || !info.leveledUpThisWeek) continue;
+    const previousTarget = Math.max(info.baseline, info.target - exercise.weeklyIncrement);
+    const delta = info.target - previousTarget;
+    if (delta <= 0) continue;
+    items.push({
+      exercise,
+      previousTarget,
+      newTarget: info.target,
+      delta,
+      level: info.level,
+    });
+  }
+
+  return items;
 }
 
 export function computeStreaks(

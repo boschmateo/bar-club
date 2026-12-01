@@ -362,6 +362,12 @@ export function LeaderboardView({
                   })
                   .join(' / ');
                 const extraTargetsCount = Math.max(0, activeExercises.length - 4);
+                const progressing = activeExercises.filter((ex) => ex.weeklyIncrement > 0);
+                const memberAllHolding =
+                  progressing.length > 0 &&
+                  progressing.every(
+                    (ex) => getUserExerciseTarget(row.member, ex, todayKey).isHolding,
+                  );
 
                 return (
                   <tr key={row.member.id} className={isMe ? 'is-active-row' : ''}>
@@ -385,6 +391,7 @@ export function LeaderboardView({
                           <span className="table-role">
                             {row.member.role} · This wk: {currentTargetLine}
                             {extraTargetsCount > 0 ? ` +${extraTargetsCount}` : ''}
+                            {memberAllHolding ? ' · Holding' : ''}
                           </span>
                         </span>
                       </button>
