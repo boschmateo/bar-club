@@ -33,6 +33,7 @@ export function LeaderboardView({
   const [period, setPeriod] = useState<LeaderboardPeriod>('month');
   const [sortBy, setSortBy] = useState<SortKey>('streak');
   const [heatmapTarget, setHeatmapTarget] = useState<string>('office');
+  const [selectedHeatDate, setSelectedHeatDate] = useState<string | null>(null);
 
   const activeExercises = useMemo(() => getActiveExercises(state.exercises), [state.exercises]);
 
@@ -186,6 +187,105 @@ export function LeaderboardView({
       </section>
 
       <section className="panel standings-table-panel" aria-label="Full leaderboard table">
+        <div className="mobile-standings-wrap">
+          <div className="mobile-sort-bar" role="group" aria-label="Sort standings by">
+            <span className="mobile-sort-label">Sort:</span>
+            {(
+              [
+                ['streak', 'Streak'],
+                ['best', 'Best'],
+                ['sessions', 'Sets'],
+                ['consistency', 'Rate'],
+              ] as Array<[SortKey, string]>
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`mobile-sort-pill ${sortBy === key ? 'is-active' : ''}`}
+                onClick={() => setSortBy(key)}
+                aria-pressed={sortBy === key}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <ol className="mobile-standings-list">
+            {stats.map((row, idx) => {
+              const isMe = row.member.id === activeMemberId;
+              return (
+                <li key={row.member.id}>
+                  <button
+                    type="button"
+                    className={`mobile-standing-card ${isMe ? 'is-active-row' : ''}`}
+                    onClick={() => onSelectMember(row.member.id)}
+                  >
+                    <div className="mobile-standing-top">
+                      <span
+                        className={`rank-num ${idx === 0 && row.currentStreak > 0 ? 'is-leader' : ''}`}
+                      >
+                        {idx + 1}
+                      </span>
+                      <span
+                        className="avatar-dot avatar-sm"
+                        style={{ backgroundColor: row.member.color }}
+                        aria-hidden="true"
+                      >
+                        {getInitials(row.member.name)}
+                      </span>
+                      <div className="mobile-standing-identity">
+                        <span className="mobile-standing-name">
+                          <strong>{row.member.name}</strong>
+                          {isMe && <span className="you-tag">You</span>}
+                        </span>
+                        <span className="table-role">{row.member.role}</span>
+                      </div>
+                      <div className="mobile-standing-streak">
+                        <span className={`streak-readout ${row.currentStreak > 0 ? 'is-hot' : ''}`}>
+                          <FlameIcon size={13} />
+                          <span className="streak-val">{row.currentStreak}</span>
+                          <span className="streak-unit">d</span>
+                        </span>
+                        <span className="mobile-standing-best">Best {row.bestStreak}d</span>
+                      </div>
+                    </div>
+
+                    <div className="mobile-standing-metrics">
+                      <span className="mobile-metric-chip">
+                        <strong>{row.totalSessions}</strong> sets{' '}
+                        <span className="muted-split">
+                          ({row.amSessions}/{row.pmSessions}/{row.nightSessions})
+                        </span>
+                      </span>
+                      <span className="mobile-metric-chip">
+                        <strong>{row.fullDays}</strong> 3/3 days
+                      </span>
+                      {activeExercises.slice(0, 3).map((ex) => (
+                        <span key={ex.id} className="mobile-metric-chip">
+                          <strong>
+                            {formatExerciseTotal(row.exerciseTotals[ex.id] ?? 0, ex.unit)}
+                          </strong>{' '}
+                          {ex.name}
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="mobile-standing-consistency">
+                      <div className="consistency-bar">
+                        <div
+                          className="consistency-fill"
+                          style={{ width: `${row.consistencyPct}%` }}
+                        />
+                      </div>
+                      <span className="mobile-consistency-val">{row.consistencyPct}% rate</span>
+                    </div>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+
         <div className="table-scroll">
           <table className="data-table">
             <thead>
@@ -311,7 +411,7 @@ export function LeaderboardView({
         <div className="panel-head">
           <div>
             <h2>90-Day Consistency Map</h2>
-            <p className="panel-sub">Every square is one day over the past 13 weeks.</p>
+            <p className="panel-sub">Tap any square to inspect a day over the past 13 weeks.</p>
           </div>
           <div className="heatmap-select-wrap">
             <label className="sr-only" htmlFor="heatmap-person">
@@ -321,7 +421,10 @@ export function LeaderboardView({
               id="heatmap-person"
               className="select-input"
               value={heatmapTarget}
-              onChange={(e) => setHeatmapTarget(e.target.value)}
+              onChange={(e) => {
+                setHeatmapTarget(e.target.value);
+                setSelectedHeatDate(null);
+              }}
             >
               <option value="office">Whole Office Combined</option>
               {state.members.map((m) => (
@@ -333,7 +436,7 @@ export function LeaderboardView({
           </div>
         </div>
 
-        <div className="heatmap-grid" role="img" aria-label="90-day activity map">
+        <div className="heatmap-grid" role="group" aria-label="90-day activity map">
           {heatmapDays.map((dateKey) => {
             const wknd = isWeekendKey(dateKey);
             let level = 0;
@@ -357,23 +460,53 @@ export function LeaderboardView({
               title = `${formatShortDate(dateKey)}: ${count}/3 sessions`;
             }
 
+            const isSelected = selectedHeatDate === dateKey;
+
             return (
-              <span
+              <button
                 key={dateKey}
-                className={`heat-cell lvl-${level} ${wknd ? 'is-weekend' : ''} ${dateKey === todayKey ? 'is-today' : ''}`}
+                type="button"
+                className={`heat-cell lvl-${level} ${wknd ? 'is-weekend' : ''} ${dateKey === todayKey ? 'is-today' : ''} ${isSelected ? 'is-selected' : ''}`}
                 title={title}
+                aria-label={title}
+                aria-pressed={isSelected}
+                onClick={() => setSelectedHeatDate(isSelected ? null : dateKey)}
               />
             );
           })}
         </div>
 
-        <div className="heatmap-legend">
-          <span>Rest</span>
-          <span className="heat-cell lvl-0" />
-          <span className="heat-cell lvl-2" />
-          <span className="heat-cell lvl-3" />
-          <span className="heat-cell lvl-4" />
-          <span>3/3 Sweep</span>
+        <div className="heatmap-footer">
+          <span className="heatmap-detail" aria-live="polite">
+            {(() => {
+              const inspectKey = selectedHeatDate ?? todayKey;
+              if (heatmapTarget === 'office') {
+                let done = 0;
+                const max = Math.max(1, state.members.length * 3);
+                for (const m of state.members) {
+                  done += getCompletedSessionsForDay(
+                    getDayLog(state.logs, m.id, inspectKey),
+                    activeExercises,
+                  );
+                }
+                return `${formatShortDate(inspectKey)} · ${done}/${max} office sets`;
+              }
+              const count = getCompletedSessionsForDay(
+                getDayLog(state.logs, heatmapTarget, inspectKey),
+                activeExercises,
+              );
+              return `${formatShortDate(inspectKey)} · ${count}/3 sets`;
+            })()}
+          </span>
+
+          <div className="heatmap-legend">
+            <span>Rest</span>
+            <span className="heat-cell lvl-0" />
+            <span className="heat-cell lvl-2" />
+            <span className="heat-cell lvl-3" />
+            <span className="heat-cell lvl-4" />
+            <span>3/3 Sweep</span>
+          </div>
         </div>
       </section>
     </div>

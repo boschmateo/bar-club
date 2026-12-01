@@ -9,6 +9,7 @@ import type {
 } from './types';
 import { SESSION_PERIODS } from './types';
 import { getTodayKey, parseDateKey } from './lib/dates';
+import { triggerHaptic } from './lib/audio';
 import {
   adminDeleteUser,
   adminResetPassword,
@@ -64,6 +65,12 @@ function dayLogToChecks(dayLog: DayLog): Record<SessionPeriod, Record<string, bo
   return out;
 }
 
+const SLOT_LABEL: Record<SessionPeriod, string> = {
+  am: 'Morning AM',
+  pm: 'Afternoon PM',
+  night: 'Night',
+};
+
 export function App() {
   const todayKey = useMemo(() => getTodayKey(), []);
   const todayDate = useMemo(() => parseDateKey(todayKey), [todayKey]);
@@ -78,11 +85,39 @@ export function App() {
   const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
   const [welcomeVisible, setWelcomeVisible] = useState(false);
   const [timerStartSignal, setTimerStartSignal] = useState(0);
+  const [toast, setToast] = useState<{
+    id: number;
+    text: string;
+    tone: SessionPeriod | 'emerald' | 'error';
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [viewMonth, setViewMonth] = useState<{ year: number; monthIndex: number }>({
     year: todayDate.getFullYear(),
     monthIndex: todayDate.getMonth(),
   });
   const initialHydratedRef = useRef(false);
+
+  const showToast = useCallback(
+    (text: string, tone: SessionPeriod | 'emerald' | 'error' = 'emerald') => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setToast({ id: Date.now(), text, tone });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, 2400);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const hydrate = useCallback(async () => {
     try {
@@ -197,10 +232,11 @@ export function App() {
         })
         .catch(() => {
           setSyncStatus('error');
+          showToast('Could not save — refreshing board', 'error');
           void hydrate();
         });
     },
-    [state, todayKey, hydrate],
+    [state, todayKey, hydrate, showToast],
   );
 
   const handleToggleExercise = useCallback(
@@ -208,9 +244,21 @@ export function App() {
       if (!state?.currentUser) return;
       const ex = state.exercises.find((e) => e.id === exerciseId);
       if (!ex) return;
+      const activeExercises = getActiveExercises(state.exercises);
       const { target } = getUserExerciseTarget(state.currentUser, ex, selectedDate);
+      const prevDay = getDayLog(state.logs, state.currentUser.id, selectedDate);
+      const wasChecked = Boolean(prevDay[period].exercises[exerciseId]?.completed);
+
+      let completedSlotNow = false;
+      let completedSweepNow = false;
 
       persistOwnDayLog(selectedDate, (currentDay) => {
+        const wasSlotDone = isSessionComplete(currentDay[period], activeExercises);
+        const wasFullDay =
+          isSessionComplete(currentDay.am, activeExercises) &&
+          isSessionComplete(currentDay.pm, activeExercises) &&
+          isSessionComplete(currentDay.night, activeExercises);
+
         const nextExercises = { ...currentDay[period].exercises };
         if (nextExercises[exerciseId]?.completed) {
           delete nextExercises[exerciseId];
@@ -221,13 +269,35 @@ export function App() {
             completedAt: new Date().toISOString(),
           };
         }
-        return {
+        const nextDay: DayLog = {
           ...currentDay,
           [period]: { ...currentDay[period], exercises: nextExercises },
         };
+        const isSlotDone = isSessionComplete(nextDay[period], activeExercises);
+        const isFullDay =
+          isSessionComplete(nextDay.am, activeExercises) &&
+          isSessionComplete(nextDay.pm, activeExercises) &&
+          isSessionComplete(nextDay.night, activeExercises);
+
+        completedSlotNow = !wasSlotDone && isSlotDone;
+        completedSweepNow = !wasFullDay && isFullDay;
+        return nextDay;
       });
+
+      if (completedSweepNow) {
+        triggerHaptic('sweep');
+        showToast('3/3 Daily Sweep! All sessions locked in.', 'emerald');
+      } else if (completedSlotNow) {
+        triggerHaptic('success');
+        showToast(`${SLOT_LABEL[period]} complete!`, period);
+      } else {
+        triggerHaptic('tap');
+        if (!wasChecked) {
+          // Subtle tactile confirmation without noisy toasts on individual reps
+        }
+      }
     },
-    [state, selectedDate, persistOwnDayLog],
+    [state, selectedDate, persistOwnDayLog, showToast],
   );
 
   const handleToggleWholeSession = useCallback(
@@ -236,8 +306,16 @@ export function App() {
       const activeExercises = getActiveExercises(state.exercises);
       const me = state.currentUser;
 
+      let markedDone = false;
+      let sweptDay = false;
+
       persistOwnDayLog(dateKey, (currentDay) => {
         const alreadyDone = isSessionComplete(currentDay[period], activeExercises);
+        const wasFullDay =
+          isSessionComplete(currentDay.am, activeExercises) &&
+          isSessionComplete(currentDay.pm, activeExercises) &&
+          isSessionComplete(currentDay.night, activeExercises);
+
         if (alreadyDone) {
           const remaining = { ...currentDay[period].exercises };
           for (const ex of activeExercises) {
@@ -245,6 +323,7 @@ export function App() {
           }
           return { ...currentDay, [period]: { exercises: remaining } };
         }
+        markedDone = true;
         const nowIso = new Date().toISOString();
         const nextExercises = { ...currentDay[period].exercises };
         for (const ex of activeExercises) {
@@ -256,13 +335,29 @@ export function App() {
             completedAt: prev?.completedAt ?? nowIso,
           };
         }
-        return {
+        const nextDay: DayLog = {
           ...currentDay,
           [period]: { exercises: nextExercises, completedAt: nowIso },
         };
+        const isFullDay =
+          isSessionComplete(nextDay.am, activeExercises) &&
+          isSessionComplete(nextDay.pm, activeExercises) &&
+          isSessionComplete(nextDay.night, activeExercises);
+        sweptDay = !wasFullDay && isFullDay;
+        return nextDay;
       });
+
+      if (sweptDay) {
+        triggerHaptic('sweep');
+        showToast('3/3 Daily Sweep! All sessions locked in.', 'emerald');
+      } else if (markedDone) {
+        triggerHaptic('success');
+        showToast(`${SLOT_LABEL[period]} complete!`, period);
+      } else {
+        triggerHaptic('tap');
+      }
     },
-    [state, persistOwnDayLog],
+    [state, persistOwnDayLog, showToast],
   );
 
   const handleLogTimedExercise = useCallback(
@@ -286,8 +381,9 @@ export function App() {
           [period]: { ...currentDay[period], exercises: nextExercises },
         };
       });
+      showToast(`${target}s ${ex.name} logged for ${SLOT_LABEL[period]}`, period);
     },
-    [state, selectedDate, persistOwnDayLog],
+    [state, selectedDate, persistOwnDayLog, showToast],
   );
 
   const handleLogin = useCallback(async (username: string, password: string) => {
@@ -442,6 +538,40 @@ export function App() {
     setSyncStatus('saved');
   }, []);
 
+  const handleChangeView = useCallback((view: AppView) => {
+    triggerHaptic('tap');
+    setActiveView(view);
+    setAuthMode(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleOpenReminders = useCallback(() => {
+    triggerHaptic('tap');
+    setActiveView('account');
+    setAuthMode(null);
+    window.setTimeout(() => {
+      document.getElementById('push-reminders')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+  }, []);
+
+  const handleInspectFromSideRail = useCallback(
+    (memberId: string) => {
+      triggerHaptic('tap');
+      setFocusedMemberId(memberId);
+      setCalendarScope('member');
+      const member = state?.members.find((m) => m.id === memberId);
+      if (member) {
+        showToast(`Viewing ${member.name}’s calendar`, 'am');
+      }
+      if (window.innerWidth <= 1040) {
+        document
+          .getElementById('monthly-calendar')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    },
+    [state, showToast],
+  );
+
   const rankedStats = useMemo(() => {
     if (!state) return [];
     const list = state.members.map((member) =>
@@ -507,14 +637,15 @@ export function App() {
         exercises={state.exercises}
         todayKey={todayKey}
         activeView={activeView}
-        onChangeView={(view) => {
-          setActiveView(view);
-          setAuthMode(null);
-        }}
+        onChangeView={handleChangeView}
         currentUser={currentUser}
         syncStatus={syncStatus}
-        onRefreshSync={() => void hydrate()}
+        onRefreshSync={() => {
+          triggerHaptic('tap');
+          void hydrate();
+        }}
         onOpenAuth={handleOpenAuth}
+        onOpenReminders={handleOpenReminders}
         onLogout={() => void handleLogout()}
       />
 
@@ -537,128 +668,139 @@ export function App() {
           </div>
         )}
 
-        {activeView === 'board' && !needsFirstSetup && (
-          <div className="board-grid">
-            <div className="board-primary">
-              {welcomeVisible && currentUser && (
-                <WelcomeLaunchpad
-                  clubName={state.clubName}
+        <div key={activeView} className="view-stage">
+          {activeView === 'board' && !needsFirstSetup && (
+            <div className="board-grid">
+              <div className="board-primary">
+                {welcomeVisible && currentUser && (
+                  <WelcomeLaunchpad
+                    clubName={state.clubName}
+                    currentUser={currentUser}
+                    exercises={state.exercises}
+                    todayKey={todayKey}
+                    preferredPeriod={preferredPeriod}
+                    onStartStopwatch={handleStartWelcomeStopwatch}
+                    onCheckFirstSession={(period) => {
+                      setSelectedDate(todayKey);
+                      handleToggleWholeSession(todayKey, period);
+                    }}
+                    onDismiss={handleDismissWelcome}
+                  />
+                )}
+
+                <SessionConsole
                   currentUser={currentUser}
+                  currentStats={currentStats}
                   exercises={state.exercises}
+                  selectedDate={selectedDate}
                   todayKey={todayKey}
-                  preferredPeriod={preferredPeriod}
-                  onStartStopwatch={handleStartWelcomeStopwatch}
-                  onCheckFirstSession={(period) => {
-                    setSelectedDate(todayKey);
-                    handleToggleWholeSession(todayKey, period);
-                  }}
-                  onDismiss={handleDismissWelcome}
+                  dayLog={ownDayLog}
+                  timerStartSignal={timerStartSignal}
+                  onSelectDate={handleSelectDate}
+                  onToggleExercise={handleToggleExercise}
+                  onToggleWholeSession={(period) => handleToggleWholeSession(selectedDate, period)}
+                  onLogTimedExercise={handleLogTimedExercise}
+                  onOpenAuth={handleOpenAuth}
                 />
-              )}
 
-              <SessionConsole
-                currentUser={currentUser}
-                currentStats={currentStats}
-                exercises={state.exercises}
-                selectedDate={selectedDate}
-                todayKey={todayKey}
-                dayLog={ownDayLog}
-                timerStartSignal={timerStartSignal}
-                onSelectDate={handleSelectDate}
-                onToggleExercise={handleToggleExercise}
-                onToggleWholeSession={(period) => handleToggleWholeSession(selectedDate, period)}
-                onLogTimedExercise={handleLogTimedExercise}
-                onOpenAuth={handleOpenAuth}
-              />
+                <MonthlyCalendar
+                  state={state}
+                  year={viewMonth.year}
+                  monthIndex={viewMonth.monthIndex}
+                  todayKey={todayKey}
+                  selectedDate={selectedDate}
+                  calendarScope={calendarScope}
+                  focusedMember={focusedMember}
+                  onChangeMonth={handleChangeMonth}
+                  onJumpToday={handleJumpToday}
+                  onChangeScope={setCalendarScope}
+                  onSelectDate={handleSelectDate}
+                  onFocusMember={(memberId) => {
+                    setFocusedMemberId(memberId);
+                    setCalendarScope('member');
+                  }}
+                />
+              </div>
 
-              <MonthlyCalendar
+              <SideRail
                 state={state}
-                year={viewMonth.year}
-                monthIndex={viewMonth.monthIndex}
-                todayKey={todayKey}
+                rankedStats={rankedStats}
+                teamTotals={allTimeTotals}
                 selectedDate={selectedDate}
-                calendarScope={calendarScope}
-                focusedMember={focusedMember}
-                onChangeMonth={handleChangeMonth}
-                onJumpToday={handleJumpToday}
-                onChangeScope={setCalendarScope}
-                onSelectDate={handleSelectDate}
-                onFocusMember={(memberId) => {
-                  setFocusedMemberId(memberId);
-                  setCalendarScope('member');
-                }}
+                todayKey={todayKey}
+                activeMemberId={currentUser?.id ?? ''}
+                onSelectMember={handleInspectFromSideRail}
+                onOpenLeaderboard={() => handleChangeView('leaderboard')}
               />
             </div>
+          )}
 
-            <SideRail
+          {activeView === 'matrix' && (
+            <WallMatrix
               state={state}
               rankedStats={rankedStats}
-              teamTotals={allTimeTotals}
-              selectedDate={selectedDate}
+              todayKey={todayKey}
+              currentUserId={currentUser?.id ?? null}
+              onToggleOwnSession={handleToggleWholeSession}
+              onInspectMemberOnBoard={(dateKey, memberId) => {
+                setFocusedMemberId(memberId);
+                handleSelectDate(dateKey);
+                setCalendarScope('member');
+                handleChangeView('board');
+              }}
+            />
+          )}
+
+          {activeView === 'leaderboard' && (
+            <LeaderboardView
+              state={state}
               todayKey={todayKey}
               activeMemberId={currentUser?.id ?? ''}
               onSelectMember={(memberId) => {
                 setFocusedMemberId(memberId);
                 setCalendarScope('member');
+                handleChangeView('board');
               }}
-              onOpenLeaderboard={() => setActiveView('leaderboard')}
             />
-          </div>
-        )}
+          )}
 
-        {activeView === 'matrix' && (
-          <WallMatrix
-            state={state}
-            rankedStats={rankedStats}
-            todayKey={todayKey}
-            currentUserId={currentUser?.id ?? null}
-            onToggleOwnSession={handleToggleWholeSession}
-            onInspectMemberOnBoard={(dateKey, memberId) => {
-              setFocusedMemberId(memberId);
-              handleSelectDate(dateKey);
-              setCalendarScope('member');
-              setActiveView('board');
-            }}
-          />
-        )}
-
-        {activeView === 'leaderboard' && (
-          <LeaderboardView
-            state={state}
-            todayKey={todayKey}
-            activeMemberId={currentUser?.id ?? ''}
-            onSelectMember={(memberId) => {
-              setFocusedMemberId(memberId);
-              setCalendarScope('member');
-              setActiveView('board');
-            }}
-          />
-        )}
-
-        {activeView === 'account' && (
-          <AccountSettingsView
-            state={state}
-            todayKey={todayKey}
-            onLogin={handleLogin}
-            onRegister={handleRegister}
-            onLogout={handleLogout}
-            onUpdateProfile={handleUpdateProfile}
-            onUpdateSettings={handleUpdateSettings}
-            onCreateExercise={handleCreateExercise}
-            onUpdateExercise={handleUpdateExercise}
-            onAdminResetPassword={async (userId, pw) => {
-              await adminResetPassword(userId, pw);
-            }}
-            onAdminDeleteUser={handleAdminDeleteUser}
-            onExportJson={exportBoardData}
-            onBrowseBoard={() => {
-              markGuestDismissedOnboarding();
-              setAuthMode(null);
-              setActiveView('board');
-            }}
-          />
-        )}
+          {activeView === 'account' && (
+            <AccountSettingsView
+              state={state}
+              todayKey={todayKey}
+              onLogin={handleLogin}
+              onRegister={handleRegister}
+              onLogout={handleLogout}
+              onUpdateProfile={handleUpdateProfile}
+              onUpdateSettings={handleUpdateSettings}
+              onCreateExercise={handleCreateExercise}
+              onUpdateExercise={handleUpdateExercise}
+              onAdminResetPassword={async (userId, pw) => {
+                await adminResetPassword(userId, pw);
+              }}
+              onAdminDeleteUser={handleAdminDeleteUser}
+              onExportJson={exportBoardData}
+              onBrowseBoard={() => {
+                markGuestDismissedOnboarding();
+                setAuthMode(null);
+                handleChangeView('board');
+              }}
+            />
+          )}
+        </div>
       </main>
+
+      {toast && (
+        <div
+          key={toast.id}
+          className={`action-toast is-${toast.tone}`}
+          role="status"
+          aria-live="polite"
+        >
+          <span className="action-toast-dot" aria-hidden="true" />
+          <span>{toast.text}</span>
+        </div>
+      )}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import {
   formatShortDate,
   getMonthCalendarGrid,
 } from '../lib/dates';
+import { triggerHaptic } from '../lib/audio';
 import {
   getActiveExercises,
   getDayLog,
@@ -53,7 +54,11 @@ export function MonthlyCalendar({
   const effectiveScope = calendarScope === 'member' && focusedMember ? 'member' : 'office';
 
   return (
-    <section className="panel calendar-panel" aria-label="Office training calendar">
+    <section
+      id="monthly-calendar"
+      className="panel calendar-panel"
+      aria-label="Office training calendar"
+    >
       <div className="panel-head calendar-head">
         <div className="calendar-title-block">
           <h2>{formatMonthHeading(year, monthIndex)}</h2>
@@ -167,7 +172,10 @@ export function MonthlyCalendar({
                   ]
                     .filter(Boolean)
                     .join(' ')}
-                  onClick={() => onSelectDate(cell.dateKey)}
+                  onClick={() => {
+                    triggerHaptic('tap');
+                    onSelectDate(cell.dateKey);
+                  }}
                   aria-label={`${formatShortDate(cell.dateKey)}: AM ${statuses.am.done ? 'done' : `${statuses.am.completedCount}/${statuses.am.totalCount}`}, PM ${statuses.pm.done ? 'done' : `${statuses.pm.completedCount}/${statuses.pm.totalCount}`}, Night ${statuses.night.done ? 'done' : `${statuses.night.completedCount}/${statuses.night.totalCount}`}`}
                 >
                   <div className="cal-cell-top">
@@ -188,7 +196,13 @@ export function MonthlyCalendar({
                           className={`cal-half is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''}`}
                           title={`${SLOT_SHORT[slot]}: ${st.completedCount}/${st.totalCount}`}
                         >
-                          {st.done ? SLOT_SHORT[slot] : st.completedCount > 0 ? st.completedCount : ''}
+                          <span className="cal-half-text">
+                            {st.done
+                              ? SLOT_SHORT[slot]
+                              : st.completedCount > 0
+                                ? st.completedCount
+                                : ''}
+                          </span>
                         </span>
                       );
                     })}
@@ -228,7 +242,10 @@ export function MonthlyCalendar({
                 ]
                   .filter(Boolean)
                   .join(' ')}
-                onClick={() => onSelectDate(cell.dateKey)}
+                onClick={() => {
+                  triggerHaptic('tap');
+                  onSelectDate(cell.dateKey);
+                }}
                 aria-label={`${formatShortDate(cell.dateKey)}: ${counts.am}/${memberCount} AM, ${counts.pm}/${memberCount} PM, ${counts.night}/${memberCount} Night`}
               >
                 <div className="cal-cell-top">
@@ -265,7 +282,22 @@ export function MonthlyCalendar({
           <span className="day-inspector-date">
             {formatShortDate(selectedDate)} · Office Breakdown
           </span>
-          <span className="day-inspector-hint">Click a teammate to inspect their calendar</span>
+          <div className="day-inspector-actions">
+            <span className="day-inspector-hint">Tap a teammate to inspect</span>
+            {selectedDate <= todayKey && (
+              <button
+                type="button"
+                className="link-btn inspector-jump-btn"
+                onClick={() => {
+                  document
+                    .getElementById('session-console')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+              >
+                Log this day ↑
+              </button>
+            )}
+          </div>
         </div>
         <div className="day-inspector-roster">
           {state.members.length === 0 ? (

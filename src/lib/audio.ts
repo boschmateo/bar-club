@@ -58,3 +58,18 @@ export function playTimerCue(kind: 'start' | 'halfway' | 'tick' | 'complete'): v
     // Ignore audio errors on restricted environments.
   }
 }
+
+/**
+ * Lightweight tactile haptic feedback on devices supporting the Vibration API.
+ * Gracefully no-ops on iOS Safari and desktop browsers.
+ */
+export function triggerHaptic(kind: 'tap' | 'success' | 'sweep' = 'tap'): void {
+  try {
+    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+    if (kind === 'tap') navigator.vibrate(10);
+    else if (kind === 'success') navigator.vibrate([12, 35, 18]);
+    else if (kind === 'sweep') navigator.vibrate([15, 40, 20, 40, 28]);
+  } catch {
+    // Ignore unsupported vibration environments.
+  }
+}

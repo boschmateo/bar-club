@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DayLog, ExerciseDefinition, Member, SessionPeriod } from '../types';
 import { SESSION_PERIODS } from '../types';
-import { playTimerCue } from '../lib/audio';
+import { playTimerCue, triggerHaptic } from '../lib/audio';
 import { getUserExerciseTarget } from '../lib/stats';
 import {
   CheckIcon,
@@ -19,8 +19,10 @@ interface HangTimerProps {
   selectedDate: string;
   dayLog: DayLog;
   defaultPeriod: SessionPeriod;
+  syncedPeriod?: SessionPeriod;
   canEdit: boolean;
   startSignal?: number;
+  onChangeTargetPeriod?: (period: SessionPeriod) => void;
   onLogTimedExercise: (period: SessionPeriod, exerciseId: string) => void;
 }
 
@@ -36,8 +38,10 @@ export function HangTimer({
   selectedDate,
   dayLog,
   defaultPeriod,
+  syncedPeriod,
   canEdit,
   startSignal,
+  onChangeTargetPeriod,
   onLogTimedExercise,
 }: HangTimerProps) {
   const [selectedExId, setSelectedExId] = useState<string>(timedExercises[0]?.id ?? '');
@@ -54,7 +58,7 @@ export function HangTimer({
   const [completed, setCompleted] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [autoLog, setAutoLog] = useState(true);
-  const [targetPeriod, setTargetPeriod] = useState<SessionPeriod>(defaultPeriod);
+  const [targetPeriod, setTargetPeriod] = useState<SessionPeriod>(syncedPeriod ?? defaultPeriod);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const lastStartSignalRef = useRef(startSignal ?? 0);
@@ -74,15 +78,16 @@ export function HangTimer({
         lastCueSecondRef.current = null;
       }
       if (soundEnabled) playTimerCue('start');
+      triggerHaptic('tap');
       setRunning(true);
     }
   }, [startSignal, running, completed, remainingMs, totalMs, soundEnabled]);
 
   useEffect(() => {
     if (!running && !completed) {
-      setTargetPeriod(defaultPeriod);
+      setTargetPeriod(syncedPeriod ?? defaultPeriod);
     }
-  }, [defaultPeriod, running, completed]);
+  }, [syncedPeriod, defaultPeriod, running, completed]);
 
   useEffect(() => {
     if (!running) {
@@ -90,6 +95,34 @@ export function HangTimer({
       setCompleted(false);
     }
   }, [targetSeconds, activeExercise?.id, running]);
+
+  // Keep mobile screen awake during an active dead hang countdown
+  useEffect(() => {
+    if (!running) return;
+    let wakeLock: { release: () => Promise<void> } | null = null;
+    let cancelled = false;
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+    };
+    if (nav.wakeLock?.request) {
+      void nav.wakeLock
+        .request('screen')
+        .then((sentinel) => {
+          if (cancelled) {
+            void sentinel.release();
+          } else {
+            wakeLock = sentinel;
+          }
+        })
+        .catch(() => {
+          // Ignore wake lock rejection (battery saver or unsupported browser).
+        });
+    }
+    return () => {
+      cancelled = true;
+      if (wakeLock) void wakeLock.release().catch(() => {});
+    };
+  }, [running]);
 
   useEffect(() => {
     if (!running || !activeExercise) return;
@@ -104,21 +137,22 @@ export function HangTimer({
       const ceilSec = Math.ceil(left / 1000);
       const halfwaySec = Math.floor(targetSeconds / 2);
 
-      if (soundEnabled) {
-        if (!halfwayFiredRef.current && left <= halfwaySec * 1000 && left > 4000 && targetSeconds >= 20) {
-          halfwayFiredRef.current = true;
-          playTimerCue('halfway');
-        }
-        if (ceilSec <= 3 && ceilSec >= 1 && lastCueSecondRef.current !== ceilSec) {
-          lastCueSecondRef.current = ceilSec;
-          playTimerCue('tick');
-        }
+      if (!halfwayFiredRef.current && left <= halfwaySec * 1000 && left > 4000 && targetSeconds >= 20) {
+        halfwayFiredRef.current = true;
+        if (soundEnabled) playTimerCue('halfway');
+        triggerHaptic('tap');
+      }
+      if (ceilSec <= 3 && ceilSec >= 1 && lastCueSecondRef.current !== ceilSec) {
+        lastCueSecondRef.current = ceilSec;
+        if (soundEnabled) playTimerCue('tick');
+        triggerHaptic('tap');
       }
 
       if (left <= 0) {
         setRunning(false);
         setCompleted(true);
         if (soundEnabled) playTimerCue('complete');
+        triggerHaptic('success');
         if (autoLog && canEdit) {
           onLogTimedExercise(targetPeriod, activeExercise.id);
         }
@@ -136,6 +170,7 @@ export function HangTimer({
   if (!activeExercise) return null;
 
   const handleToggle = () => {
+    triggerHaptic('tap');
     if (running) {
       setRunning(false);
       return;
@@ -151,6 +186,7 @@ export function HangTimer({
   };
 
   const handleReset = () => {
+    triggerHaptic('tap');
     setRunning(false);
     setCompleted(false);
     setRemainingMs(totalMs);
@@ -158,14 +194,29 @@ export function HangTimer({
     lastCueSecondRef.current = null;
   };
 
+  const handleSelectPeriod = (slot: SessionPeriod) => {
+    setTargetPeriod(slot);
+    onChangeTargetPeriod?.(slot);
+  };
+
   const progress = Math.min(1, Math.max(0, 1 - remainingMs / totalMs));
   const secondsDisplay = (remainingMs / 1000).toFixed(1).padStart(4, '0');
   const currentPeriodDone = Boolean(dayLog[targetPeriod].exercises[activeExercise.id]?.completed);
+  const isFinalCountdown = running && remainingMs <= 3000 && remainingMs > 0;
+  const isHalfway = running && progress >= 0.5 && !isFinalCountdown;
 
   return (
     <div
       ref={containerRef}
-      className={`hang-timer ${running ? 'is-running' : ''} ${completed ? 'is-complete' : ''}`}
+      className={[
+        'hang-timer',
+        running && 'is-running',
+        isHalfway && 'is-halfway',
+        isFinalCountdown && 'is-final',
+        completed && 'is-complete',
+      ]
+        .filter(Boolean)
+        .join(' ')}
       aria-label={`${activeExercise.name} countdown timer`}
     >
       <div className="hang-timer-top">
@@ -197,7 +248,7 @@ export function HangTimer({
                 key={slot}
                 type="button"
                 className={`mini-seg ${targetPeriod === slot ? `is-active is-${slot}` : ''}`}
-                onClick={() => setTargetPeriod(slot)}
+                onClick={() => handleSelectPeriod(slot)}
                 disabled={running}
               >
                 {SLOT_LABELS[slot]}
@@ -219,7 +270,7 @@ export function HangTimer({
           )}
           <button
             type="button"
-            className="icon-btn"
+            className="icon-btn hang-sound-btn"
             onClick={() => setSoundEnabled((v) => !v)}
             aria-label={soundEnabled ? 'Mute timer audio cues' : 'Unmute timer audio cues'}
             title={soundEnabled ? 'Audio cues on (halfway, 3-2-1, bell)' : 'Audio muted'}
@@ -255,7 +306,7 @@ export function HangTimer({
         <div className="hang-controls">
           <button
             type="button"
-            className={`btn ${running ? 'btn-secondary' : 'btn-primary'}`}
+            className={`btn hang-primary-btn ${running ? 'btn-secondary' : 'btn-primary'}`}
             onClick={handleToggle}
           >
             {running ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
@@ -272,12 +323,12 @@ export function HangTimer({
 
           <button
             type="button"
-            className="btn btn-ghost"
+            className="btn btn-ghost hang-reset-btn"
             onClick={handleReset}
             disabled={!running && remainingMs === totalMs && !completed}
             aria-label="Reset stopwatch"
           >
-            <ResetIcon size={14} />
+            <ResetIcon size={15} />
           </button>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import type {
   DayLog,
   ExerciseDefinition,
@@ -7,6 +8,7 @@ import type {
 } from '../types';
 import { SESSION_PERIODS } from '../types';
 import { addDays, formatLongDate, isWeekendKey } from '../lib/dates';
+import { triggerHaptic } from '../lib/audio';
 import {
   formatExerciseAmount,
   formatWeeklyIncrement,
@@ -77,10 +79,13 @@ export function SessionConsole({
     pm: getSlotStatus(dayLog.pm, activeExercises),
     night: getSlotStatus(dayLog.night, activeExercises),
   };
-  const fullDayDone =
-    Boolean(currentUser) && slotStatuses.am.done && slotStatuses.pm.done && slotStatuses.night.done;
+  const completedSlotsCount =
+    (slotStatuses.am.done ? 1 : 0) +
+    (slotStatuses.pm.done ? 1 : 0) +
+    (slotStatuses.night.done ? 1 : 0);
+  const fullDayDone = Boolean(currentUser) && completedSlotsCount === 3;
 
-  // Smart default stopwatch slot based on time of day & completion
+  // Smart default stopwatch & mobile tab slot based on time of day & completion
   const hour = new Date().getHours();
   const preferredByHour: SessionPeriod = hour < 12 ? 'am' : hour < 18 ? 'pm' : 'night';
   const defaultTimerPeriod: SessionPeriod =
@@ -88,19 +93,61 @@ export function SessionConsole({
       ? preferredByHour
       : (SESSION_PERIODS.find((p) => !slotStatuses[p].done) ?? preferredByHour);
 
+  const [mobilePeriod, setMobilePeriod] = useState<SessionPeriod>(defaultTimerPeriod);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const lastFocusKeyRef = useRef(`${currentUser?.id ?? 'guest'}:${selectedDate}`);
+
+  // When switching days or signing in, refocus the smartest incomplete period on mobile
+  useEffect(() => {
+    const focusKey = `${currentUser?.id ?? 'guest'}:${selectedDate}`;
+    if (lastFocusKeyRef.current !== focusKey) {
+      lastFocusKeyRef.current = focusKey;
+      setMobilePeriod(defaultTimerPeriod);
+    }
+  }, [currentUser?.id, selectedDate, defaultTimerPeriod]);
+
   // User's week number based on first active exercise
   const sampleWeek =
     currentUser && activeExercises[0]
       ? getUserExerciseTarget(currentUser, activeExercises[0], selectedDate).weekNumber
       : 1;
 
+  const handleTouchStart = (e: React.TouchEvent) => {
+    const touch = e.touches[0];
+    if (!touch) return;
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    const touch = e.changedTouches[0];
+    if (!start || !touch) return;
+
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+
+    const currentIdx = SESSION_PERIODS.indexOf(mobilePeriod);
+    const nextIdx = dx < 0 ? Math.min(2, currentIdx + 1) : Math.max(0, currentIdx - 1);
+    const nextSlot = SESSION_PERIODS[nextIdx];
+    if (nextSlot && nextSlot !== mobilePeriod) {
+      triggerHaptic('tap');
+      setMobilePeriod(nextSlot);
+    }
+  };
+
   const renderSessionCard = (period: SessionPeriod) => {
     const { title, short, Icon } = SLOT_META[period];
     const session = dayLog[period];
     const status = slotStatuses[period];
+    const isMobileActive = mobilePeriod === period;
 
     return (
-      <div key={period} className={`session-panel is-${period} ${status.done ? 'is-complete' : ''}`}>
+      <div
+        key={period}
+        className={`session-panel is-${period} ${status.done ? 'is-complete' : ''} ${isMobileActive ? 'is-mobile-active' : ''}`}
+      >
         <div className="session-head">
           <div className="session-title-group">
             <span className={`period-badge is-${period}`}>
@@ -144,9 +191,9 @@ export function SessionConsole({
                 aria-pressed={checked}
               >
                 <span className="exercise-check">
-                  {checked && <CheckIcon size={11} />}
+                  {checked && <CheckIcon size={12} />}
                 </span>
-                <ExerciseGlyph kind={ex.icon} size={14} className="exercise-icon" />
+                <ExerciseGlyph kind={ex.icon} size={15} className="exercise-icon" />
                 <span className="exercise-label">
                   <strong>{formatExerciseAmount(shownTarget, ex.unit)}</strong> {ex.name}
                 </span>
@@ -167,9 +214,13 @@ export function SessionConsole({
     .join(' · ');
 
   return (
-    <section className="panel console-panel" aria-label="Daily session check-in">
+    <section
+      id="session-console"
+      className="panel console-panel"
+      aria-label="Daily session check-in"
+    >
       <div className="console-header">
-        <div className="console-date-block">
+        <div className="console-header-top">
           <div className="console-title-row">
             <h1>{formatLongDate(selectedDate)}</h1>
             {isToday && <span className="status-tag is-today">Today</span>}
@@ -179,66 +230,125 @@ export function SessionConsole({
             {fullDayDone && <span className="status-tag is-emerald">3/3 Sweep</span>}
           </div>
 
-          {currentUser && currentStats ? (
-            <p className="console-sub">
-              <strong>{currentUser.name}</strong>’s targets
-              {' · '}
-              {currentStats.currentStreak > 0 ? (
-                <span className="inline-streak">
-                  <FlameIcon size={13} />
-                  {currentStats.currentStreak}-day streak
-                  {currentStats.streakAtRiskToday && isToday ? ' — complete today to extend' : ''}
-                </span>
-              ) : (
-                <span>Start a new streak today</span>
-              )}
-              {progressionNote ? <span className="progression-hint"> · {progressionNote}</span> : null}
-            </p>
-          ) : (
-            <p className="console-sub">
-              Browsing the live board in read-only mode.{' '}
-              <button type="button" className="link-btn" onClick={() => onOpenAuth('register')}>
-                Join with your own starting numbers
-              </button>{' '}
-              or{' '}
-              <button type="button" className="link-btn" onClick={() => onOpenAuth('login')}>
-                sign in
-              </button>{' '}
-              to log sessions.
-            </p>
-          )}
+          <div className="date-nav">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                triggerHaptic('tap');
+                onSelectDate(addDays(selectedDate, -1));
+              }}
+              aria-label="Previous day"
+            >
+              <ChevronLeftIcon size={16} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                triggerHaptic('tap');
+                onSelectDate(todayKey);
+              }}
+              disabled={isToday}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                triggerHaptic('tap');
+                onSelectDate(addDays(selectedDate, 1));
+              }}
+              disabled={selectedDate >= todayKey}
+              aria-label="Next day"
+            >
+              <ChevronRightIcon size={16} />
+            </button>
+          </div>
         </div>
 
-        <div className="date-nav">
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => onSelectDate(addDays(selectedDate, -1))}
-            aria-label="Previous day"
-          >
-            <ChevronLeftIcon size={16} />
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => onSelectDate(todayKey)}
-            disabled={isToday}
-          >
-            Today
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => onSelectDate(addDays(selectedDate, 1))}
-            disabled={selectedDate >= todayKey}
-            aria-label="Next day"
-          >
-            <ChevronRightIcon size={16} />
-          </button>
+        {currentUser && currentStats ? (
+          <p className="console-sub">
+            <strong>{currentUser.name}</strong>’s targets
+            {' · '}
+            {currentStats.currentStreak > 0 ? (
+              <span className="inline-streak">
+                <FlameIcon size={13} />
+                {currentStats.currentStreak}-day streak
+                {currentStats.streakAtRiskToday && isToday ? ' — complete today to extend' : ''}
+              </span>
+            ) : (
+              <span>Start a new streak today</span>
+            )}
+            {progressionNote ? <span className="progression-hint"> · {progressionNote}</span> : null}
+          </p>
+        ) : (
+          <p className="console-sub">
+            Browsing the live board in read-only mode.{' '}
+            <button type="button" className="link-btn" onClick={() => onOpenAuth('register')}>
+              Join with your own starting numbers
+            </button>{' '}
+            or{' '}
+            <button type="button" className="link-btn" onClick={() => onOpenAuth('login')}>
+              sign in
+            </button>{' '}
+            to log sessions.
+          </p>
+        )}
+
+        <div
+          className="daily-progress-strip"
+          aria-label={`Daily completion: ${completedSlotsCount} of 3 sessions complete`}
+        >
+          {SESSION_PERIODS.map((slot) => {
+            const st = slotStatuses[slot];
+            const ratio = st.totalCount > 0 ? st.completedCount / st.totalCount : 0;
+            return (
+              <div key={slot} className="daily-progress-track">
+                <div
+                  className={`daily-progress-fill is-${slot} ${st.done ? 'is-done' : ''}`}
+                  style={{ transform: `scaleX(${ratio})` }}
+                />
+              </div>
+            );
+          })}
         </div>
       </div>
 
-      <div className="session-split-grid is-three">
+      {/* Mobile reactive AM / PM / Night switcher */}
+      <div className="mobile-session-tabs" role="tablist" aria-label="Select daily session">
+        {SESSION_PERIODS.map((slot) => {
+          const { short, Icon } = SLOT_META[slot];
+          const st = slotStatuses[slot];
+          const isSelected = mobilePeriod === slot;
+          return (
+            <button
+              key={slot}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              className={`mobile-slot-tab is-${slot} ${isSelected ? 'is-selected' : ''} ${st.done ? 'is-done' : ''}`}
+              onClick={() => {
+                triggerHaptic('tap');
+                setMobilePeriod(slot);
+              }}
+            >
+              <Icon size={14} />
+              <span className="mobile-slot-label">{short}</span>
+              <span className="mobile-slot-badge">
+                {st.done ? <CheckIcon size={10} /> : `${st.completedCount}/${st.totalCount}`}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div
+        className="session-split-grid is-three"
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+      >
         {SESSION_PERIODS.map(renderSessionCard)}
       </div>
 
@@ -249,8 +359,10 @@ export function SessionConsole({
           selectedDate={selectedDate}
           dayLog={dayLog}
           defaultPeriod={defaultTimerPeriod}
+          syncedPeriod={mobilePeriod}
           canEdit={canEdit}
           startSignal={timerStartSignal}
+          onChangeTargetPeriod={setMobilePeriod}
           onLogTimedExercise={onLogTimedExercise}
         />
       )}

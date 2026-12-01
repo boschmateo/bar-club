@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AppState, MemberStats, SessionPeriod } from '../types';
 import { SESSION_PERIODS } from '../types';
 import {
@@ -10,6 +10,7 @@ import {
   isWeekendKey,
   parseDateKey,
 } from '../lib/dates';
+import { triggerHaptic } from '../lib/audio';
 import { getActiveExercises, getDayLog, getInitials, getSlotStatus } from '../lib/stats';
 import { CheckIcon, FlameIcon } from './Icons';
 
@@ -34,6 +35,7 @@ export function WallMatrix({
 }: WallMatrixProps) {
   const [rangeMode, setRangeMode] = useState<'recent14' | 'month'>('recent14');
   const [showWeekends, setShowWeekends] = useState(state.settings.schedule === 'everyday');
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   const activeExercises = getActiveExercises(state.exercises);
   const todayParsed = parseDateKey(todayKey);
@@ -46,6 +48,15 @@ export function WallMatrix({
       : getDaysInMonth(currentYear, currentMonth).filter(
           (k) => k <= todayKey && (showWeekends || !isWeekendKey(k)),
         );
+
+  // Scroll horizontally to the latest day (Today) whenever the window changes
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    requestAnimationFrame(() => {
+      el.scrollLeft = el.scrollWidth;
+    });
+  }, [rangeMode, showWeekends, dateKeys.length]);
 
   return (
     <section className="panel matrix-panel" aria-label="Office wall tally matrix">
@@ -95,7 +106,7 @@ export function WallMatrix({
         </div>
       </div>
 
-      <div className="matrix-scroll">
+      <div className="matrix-scroll" ref={scrollRef}>
         <table className="matrix-table">
           <thead>
             <tr>
@@ -115,8 +126,8 @@ export function WallMatrix({
                 );
               })}
               <th className="matrix-col-stat">Streak</th>
-              <th className="matrix-col-stat">Best</th>
-              <th className="matrix-col-stat">Month %</th>
+              <th className="matrix-col-stat matrix-col-extra">Best</th>
+              <th className="matrix-col-stat matrix-col-extra">Month %</th>
             </tr>
           </thead>
 
@@ -171,7 +182,11 @@ export function WallMatrix({
                                 type="button"
                                 className={`matrix-half is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''} ${!isMe ? 'is-readonly' : ''}`}
                                 disabled={!isMe}
-                                onClick={() => isMe && onToggleOwnSession(dateKey, slot)}
+                                onClick={() => {
+                                  if (!isMe) return;
+                                  triggerHaptic('tap');
+                                  onToggleOwnSession(dateKey, slot);
+                                }}
                                 title={`${item.member.name} · ${formatShortDate(dateKey)} ${SLOT_NAMES[slot]}: ${st.done ? 'Complete' : `${st.completedCount}/${st.totalCount}`}${isMe ? ' (click to toggle)' : ''}`}
                                 aria-label={`${item.member.name} ${SLOT_NAMES[slot]} session for ${formatShortDate(dateKey)}`}
                               >
@@ -196,8 +211,8 @@ export function WallMatrix({
                       {item.currentStreak}d
                     </span>
                   </td>
-                  <td className="matrix-cell-stat">{item.bestStreak}d</td>
-                  <td className="matrix-cell-stat">{item.consistencyPct}%</td>
+                  <td className="matrix-cell-stat matrix-col-extra">{item.bestStreak}d</td>
+                  <td className="matrix-cell-stat matrix-col-extra">{item.consistencyPct}%</td>
                 </tr>
               );
             })}
