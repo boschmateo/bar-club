@@ -53,9 +53,45 @@ export interface ExerciseDefinition {
   active: boolean;
 }
 
+export type ProgressionAction = 'hold_last' | 'hold_current' | 'step_back' | 'resume';
+
 export interface UserExerciseTarget {
   baseline: number;
   startedAt: string; // YYYY-MM-DD
+  currentLevel?: number;
+  earnedIncrement?: number;
+  holdProgression?: boolean;
+  lastEvaluatedWeek?: string; // YYYY-MM-DD (Monday)
+  lastLeveledUpWeek?: string | null; // YYYY-MM-DD (Monday) or null
+  lastCompletedTarget?: number | null;
+  previousWeekCompletedTarget?: number | null;
+}
+
+export interface ExerciseStepBackPreview {
+  exerciseId: string;
+  exerciseName: string;
+  unit: ExerciseUnit;
+  currentTarget: number;
+  holdTarget: number;
+  willStepBack: boolean;
+}
+
+export interface WeeklyProgressionStatus {
+  weekMondayKey: string;
+  weekSundayKey: string;
+  nextMondayKey: string;
+  qualifyingDays: number;
+  requiredDays: number;
+  remainingDays: number;
+  unlocked: boolean;
+  canStillUnlockThisWeek: boolean;
+  leveledUpThisWeek: boolean;
+  allHolding: boolean;
+  someHolding: boolean;
+  holdingCount: number;
+  progressingCount: number;
+  hasStepBackTarget: boolean;
+  stepBackPreviews: ExerciseStepBackPreview[];
 }
 
 export interface ExerciseLogEntry {
@@ -91,6 +127,7 @@ export interface ClubSettings {
   schedule: StreakSchedule;
   streakRule: StreakRule;
   requiredExercisesPerSession?: number;
+  weeklyProgressionMinDays?: number;
   clubTimezone?: string;
   sessionWindows?: SessionWindows;
   hasInviteCode?: boolean;

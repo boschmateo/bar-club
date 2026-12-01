@@ -6,6 +6,7 @@ import type {
   DayLog,
   ExerciseIconKind,
   ExerciseUnit,
+  ProgressionAction,
   SessionLog,
   SessionPeriod,
 } from './types';
@@ -32,6 +33,7 @@ import {
   updateClubSettings,
   updateExercise,
   updateProfile,
+  updateProgression,
 } from './lib/api';
 import {
   DEFAULT_REQUIRED_EXERCISES,
@@ -219,16 +221,6 @@ export function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Roll over selectedDate and calendar month cleanly when midnight passes in clubTimezone
-  useEffect(() => {
-    const prevToday = prevTodayKeyRef.current;
-    if (prevToday === todayKey) return;
-    prevTodayKeyRef.current = todayKey;
-    setSelectedDate((prevSelected) => (prevSelected === prevToday ? todayKey : prevSelected));
-    const parsed = parseDateKey(todayKey);
-    setViewMonth({ year: parsed.getFullYear(), monthIndex: parsed.getMonth() });
-  }, [todayKey]);
-
   const hydrate = useCallback(async (options: { force?: boolean } = {}) => {
     const now = Date.now();
     if (!options.force && stateRef.current && now - lastHydrateOkRef.current < 1_000) {
@@ -276,6 +268,17 @@ export function App() {
       }
     }
   }, [syncServerClock]);
+
+  // Roll over selectedDate, calendar month, and Monday progression cleanly when midnight passes
+  useEffect(() => {
+    const prevToday = prevTodayKeyRef.current;
+    if (prevToday === todayKey) return;
+    prevTodayKeyRef.current = todayKey;
+    setSelectedDate((prevSelected) => (prevSelected === prevToday ? todayKey : prevSelected));
+    const parsed = parseDateKey(todayKey);
+    setViewMonth({ year: parsed.getFullYear(), monthIndex: parsed.getMonth() });
+    void hydrate({ force: true });
+  }, [todayKey, hydrate]);
 
   useEffect(() => {
     void hydrate({ force: true });
@@ -787,6 +790,29 @@ export function App() {
     [],
   );
 
+  const handleUpdateProgression = useCallback(
+    async (payload: { action: ProgressionAction; exerciseId?: string }) => {
+      const board = await updateProgression(payload);
+      syncServerClock(board);
+      setState(board);
+      triggerHaptic('tap');
+      const ex = payload.exerciseId
+        ? board.exercises.find((e) => e.id === payload.exerciseId)
+        : null;
+      const scopeLabel = ex ? ex.name : 'All workouts';
+      if (payload.action === 'resume') {
+        showToast(`${scopeLabel}: weekly Monday level-up resumed.`, 'emerald');
+      } else if (payload.action === 'step_back') {
+        showToast(`${scopeLabel}: stepped back 1 level and holding pace.`, 'am');
+      } else if (payload.action === 'hold_current') {
+        showToast(`${scopeLabel}: holding current numbers until you resume.`, 'am');
+      } else {
+        showToast(`${scopeLabel}: holding at last numbers until you resume.`, 'am');
+      }
+    },
+    [showToast, syncServerClock],
+  );
+
   const handleUpdateSettings = useCallback(
     async (patch: Partial<ClubSettings> & { clubName?: string }) => {
       const board = await updateClubSettings(patch);
@@ -980,6 +1006,8 @@ export function App() {
                   currentUser={currentUser}
                   currentStats={currentStats}
                   exercises={state.exercises}
+                  settings={state.settings}
+                  memberLogs={currentUser ? state.logs[currentUser.id] : undefined}
                   requiredExercisesPerSession={state.settings.requiredExercisesPerSession}
                   selectedDate={selectedDate}
                   todayKey={todayKey}
@@ -990,6 +1018,7 @@ export function App() {
                   onToggleExercise={handleToggleExercise}
                   onToggleWholeSession={(period) => handleToggleWholeSession(selectedDate, period)}
                   onLogTimedExercise={handleLogTimedExercise}
+                  onUpdateProgression={handleUpdateProgression}
                   onOpenAuth={handleOpenAuth}
                 />
 
@@ -1064,6 +1093,7 @@ export function App() {
               todayKey={todayKey}
               onLogout={handleLogout}
               onUpdateProfile={handleUpdateProfile}
+              onUpdateProgression={handleUpdateProgression}
               onUpdateSettings={handleUpdateSettings}
               onCreateExercise={handleCreateExercise}
               onUpdateExercise={handleUpdateExercise}

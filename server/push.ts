@@ -216,11 +216,13 @@ export class PushService {
     return summary;
   }
 
-  async sendTestNotification(user: PublicUser): Promise<SendSummary> {
+  async sendTestNotification(user: PublicUser, now: Date = new Date()): Promise<SendSummary> {
+    this.db.syncWeeklyProgression(now);
     const settings = this.db.getSettings(false);
     const activeExercises = this.db.listExercises(false);
+    const freshUser = this.db.getUserById(user.id, now) ?? user;
     const todayKey = getLocalClockInTimezone(
-      new Date(),
+      now,
       this.db.getReminderPreferences(user.id).timezone,
     ).dateKey;
     const requiredCount = Math.min(
@@ -229,10 +231,10 @@ export class PushService {
     );
     const visibleExercises = getVisibleExercisesForPush(
       activeExercises,
-      user.hiddenExerciseIds,
+      freshUser.hiddenExerciseIds,
       requiredCount,
     );
-    const targetSummary = formatTargetsLine(user, visibleExercises, todayKey);
+    const targetSummary = formatTargetsLine(freshUser, visibleExercises, todayKey);
     const body =
       visibleExercises.length > requiredCount
         ? `Lock-screen nudges are working! Pick any ${requiredCount} of ${visibleExercises.length} per set: ${targetSummary}`
@@ -247,6 +249,7 @@ export class PushService {
   }
 
   async evaluateDueReminders(now: Date = new Date()): Promise<number> {
+    this.db.syncWeeklyProgression(now);
     const settings = this.db.getSettings(false);
     const activeExercises = this.db.listExercises(false);
     if (activeExercises.length === 0) return 0;
@@ -256,7 +259,7 @@ export class PushService {
       activeExercises.length,
     );
 
-    const candidates = this.db.listUsersWithPushSubscriptions();
+    const candidates = this.db.listUsersWithPushSubscriptions(now);
     let totalNotified = 0;
 
     for (const user of candidates) {

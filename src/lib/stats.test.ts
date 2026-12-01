@@ -3,11 +3,14 @@ import { addDays, getMonthCalendarGrid, isWeekendKey } from './dates';
 import {
   computeMemberStats,
   computeStreaks,
+  computeWeeklyProgressionStatus,
+  countQualifyingDaysInWeek,
   getCompletedSessionsForDay,
   getEffectiveRequiredCount,
   getSlotStatus,
   getUserExerciseTarget,
   getVisibleExercisesForUser,
+  resolveHoldLastTarget,
   selectExercisesToCompleteSlot,
   sortLeaderboard,
 } from './stats';
@@ -143,8 +146,8 @@ describe('3-session streak calculations', () => {
   });
 });
 
-describe('personalized baselines, weekly progression & volume math', () => {
-  it('increases user targets each Monday by each exercise weeklyIncrement', () => {
+describe('personalized baselines, earned weekly progression & volume math', () => {
+  it('resolves targets from earned progression state without blind calendar-week climb', () => {
     const alice: Member = {
       id: 'a',
       username: 'alice',
@@ -154,16 +157,176 @@ describe('personalized baselines, weekly progression & volume math', () => {
       isAdmin: true,
       joinedAt: '2026-12-01',
       targets: {
-        pull_ups: { baseline: 3, startedAt: '2026-12-01' },
-        dead_hang: { baseline: 40, startedAt: '2026-12-01' },
-        push_ups: { baseline: 8, startedAt: '2026-12-01' },
+        pull_ups: {
+          baseline: 3,
+          startedAt: '2026-12-01',
+          currentLevel: 0,
+          earnedIncrement: 0,
+          holdProgression: false,
+          lastEvaluatedWeek: '2026-12-07',
+          lastLeveledUpWeek: null,
+        },
+        dead_hang: {
+          baseline: 40,
+          startedAt: '2026-12-01',
+          currentLevel: 1,
+          earnedIncrement: 5,
+          holdProgression: false,
+          lastEvaluatedWeek: '2026-12-07',
+          lastLeveledUpWeek: '2026-12-07',
+        },
+        push_ups: {
+          baseline: 8,
+          startedAt: '2026-12-01',
+          currentLevel: 2,
+          earnedIncrement: 2,
+          holdProgression: true,
+          lastEvaluatedWeek: '2026-12-14',
+          lastLeveledUpWeek: '2026-12-07',
+        },
       },
     };
 
-    expect(getUserExerciseTarget(alice, defaultExercises[0], '2026-12-01').target).toBe(3);
-    expect(getUserExerciseTarget(alice, defaultExercises[0], '2026-12-07').target).toBe(4);
-    expect(getUserExerciseTarget(alice, defaultExercises[1], '2026-12-07').target).toBe(45);
-    expect(getUserExerciseTarget(alice, defaultExercises[2], '2026-12-14').target).toBe(10);
+    // Missed week: stays flat at baseline 3 even in Week 2 (Dec 7)
+    const pullRes = getUserExerciseTarget(alice, defaultExercises[0], '2026-12-07');
+    expect(pullRes.target).toBe(3);
+    expect(pullRes.level).toBe(0);
+    expect(pullRes.weekNumber).toBe(2);
+    expect(pullRes.leveledUpThisWeek).toBe(false);
+
+    // Earned 1 level-up on Monday Dec 7 -> 40 + 5 = 45
+    const hangRes = getUserExerciseTarget(alice, defaultExercises[1], '2026-12-07');
+    expect(hangRes.target).toBe(45);
+    expect(hangRes.level).toBe(1);
+    expect(hangRes.leveledUpThisWeek).toBe(true);
+
+    // Holding at level 2 (+2) -> stays at 10, flags isHolding=true, not leveledUpThisWeek on Dec 14
+    const pushRes = getUserExerciseTarget(alice, defaultExercises[2], '2026-12-14');
+    expect(pushRes.target).toBe(10);
+    expect(pushRes.level).toBe(2);
+    expect(pushRes.isHolding).toBe(true);
+    expect(pushRes.leveledUpThisWeek).toBe(false);
+  });
+
+  it('computes weekly qualifying days (including weekend bonus), step-back previews, and hold/unlock statuses', () => {
+    const member: Member = {
+      id: 'u1',
+      username: 'roger',
+      name: 'Roger',
+      role: 'Data Eng',
+      color: '#1D5CE0',
+      isAdmin: true,
+      joinedAt: '2026-11-30',
+      targets: {
+        pull_ups: {
+          baseline: 5,
+          startedAt: '2026-11-30',
+          currentLevel: 2,
+          earnedIncrement: 2,
+          holdProgression: false,
+          lastEvaluatedWeek: '2026-12-14',
+          lastLeveledUpWeek: '2026-12-14',
+          lastCompletedTarget: 7,
+          previousWeekCompletedTarget: 6,
+        },
+        dead_hang: {
+          baseline: 60,
+          startedAt: '2026-11-30',
+          currentLevel: 2,
+          earnedIncrement: 10,
+          holdProgression: false,
+          lastEvaluatedWeek: '2026-12-14',
+          lastLeveledUpWeek: '2026-12-14',
+          lastCompletedTarget: 65,
+          previousWeekCompletedTarget: 65,
+        },
+        push_ups: {
+          baseline: 10,
+          startedAt: '2026-11-30',
+          currentLevel: 1,
+          earnedIncrement: 1,
+          holdProgression: true,
+          lastEvaluatedWeek: '2026-12-14',
+          lastLeveledUpWeek: null,
+          lastCompletedTarget: 11,
+          previousWeekCompletedTarget: 11,
+        },
+      },
+    };
+
+    const settings: ClubSettings = {
+      schedule: 'weekdays',
+      streakRule: 'full',
+      requiredExercisesPerSession: 3,
+      weeklyProgressionMinDays: 3,
+    };
+
+    // Mon Dec 14 & Tue Dec 15 complete, Wed Dec 16 only 2/3 slots -> 2 qualifying days
+    const memberLogs: Record<string, DayLog> = {
+      '2026-12-14': fullDay(),
+      '2026-12-15': fullDay(),
+      '2026-12-16': twoSessionDay(),
+    };
+
+    expect(
+      countQualifyingDaysInWeek(memberLogs, defaultExercises, '2026-12-14', settings, '2026-12-16'),
+    ).toBe(2);
+
+    // Step-back preview drops pull-ups 7 -> 6 even though user logged 7 on Monday
+    expect(resolveHoldLastTarget(member, defaultExercises[0], '2026-12-16')).toEqual({
+      currentTarget: 7,
+      holdTarget: 6,
+      willStepBack: true,
+    });
+    // Push-ups already matches previous week (11) -> holds at 11 without stepping back
+    expect(resolveHoldLastTarget(member, defaultExercises[2], '2026-12-16')).toEqual({
+      currentTarget: 11,
+      holdTarget: 11,
+      willStepBack: false,
+    });
+
+    const midWeek = computeWeeklyProgressionStatus(
+      member,
+      defaultExercises,
+      memberLogs,
+      '2026-12-16',
+      settings,
+    );
+    expect(midWeek.qualifyingDays).toBe(2);
+    expect(midWeek.requiredDays).toBe(3);
+    expect(midWeek.remainingDays).toBe(1);
+    expect(midWeek.unlocked).toBe(false);
+    expect(midWeek.canStillUnlockThisWeek).toBe(true);
+    expect(midWeek.leveledUpThisWeek).toBe(true);
+    expect(midWeek.someHolding).toBe(true);
+    expect(midWeek.allHolding).toBe(false);
+    expect(midWeek.holdingCount).toBe(1);
+    expect(midWeek.hasStepBackTarget).toBe(true);
+
+    // Completing Saturday (weekend bonus) unlocks the 3rd qualifying day!
+    const withWeekend = { ...memberLogs, '2026-12-19': fullDay() };
+    const unlocked = computeWeeklyProgressionStatus(
+      member,
+      defaultExercises,
+      withWeekend,
+      '2026-12-19',
+      settings,
+    );
+    expect(unlocked.qualifyingDays).toBe(3);
+    expect(unlocked.unlocked).toBe(true);
+    expect(unlocked.remainingDays).toBe(0);
+
+    // On Sunday with only 1 qualifying day and 3 required (Sunday already qualified -> 0 days left) -> cannot unlock
+    const lateWeekShort = computeWeeklyProgressionStatus(
+      member,
+      defaultExercises,
+      { '2026-12-20': fullDay() },
+      '2026-12-20',
+      settings,
+    );
+    expect(lateWeekShort.qualifyingDays).toBe(1);
+    expect(lateWeekShort.unlocked).toBe(false);
+    expect(lateWeekShort.canStillUnlockThisWeek).toBe(false);
   });
 
   it('ranks teammates fairly by streak & consistency regardless of different baselines', () => {

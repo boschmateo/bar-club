@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type {
+  ClubSettings,
   DayLog,
   ExerciseDefinition,
   Member,
   MemberStats,
+  ProgressionAction,
   SessionPeriod,
 } from '../types';
 import { SESSION_PERIODS } from '../types';
@@ -22,6 +24,7 @@ import {
 import { getClientTimezone } from '../lib/api';
 import { triggerHaptic } from '../lib/audio';
 import {
+  computeWeeklyProgressionStatus,
   formatExerciseAmount,
   formatWeeklyIncrement,
   getActiveExercises,
@@ -41,14 +44,19 @@ import {
   FlameIcon,
   LockIcon,
   MoonNightIcon,
+  PauseIcon,
+  PlayIcon,
   SunAmIcon,
   SunsetPmIcon,
+  TrendUpIcon,
 } from './Icons';
 
 interface SessionConsoleProps {
   currentUser: Member | null;
   currentStats: MemberStats | null;
   exercises: ExerciseDefinition[];
+  settings: ClubSettings;
+  memberLogs?: Record<string, DayLog>;
   requiredExercisesPerSession?: number;
   selectedDate: string;
   todayKey: string;
@@ -59,6 +67,10 @@ interface SessionConsoleProps {
   onToggleExercise: (period: SessionPeriod, exerciseId: string) => void;
   onToggleWholeSession: (period: SessionPeriod) => void;
   onLogTimedExercise: (period: SessionPeriod, exerciseId: string) => void;
+  onUpdateProgression: (payload: {
+    action: ProgressionAction;
+    exerciseId?: string;
+  }) => Promise<void>;
   onOpenAuth: (mode: 'login' | 'register') => void;
 }
 
@@ -75,6 +87,8 @@ export function SessionConsole({
   currentUser,
   currentStats,
   exercises,
+  settings,
+  memberLogs,
   requiredExercisesPerSession,
   selectedDate,
   todayKey,
@@ -85,8 +99,10 @@ export function SessionConsole({
   onToggleExercise,
   onToggleWholeSession,
   onLogTimedExercise,
+  onUpdateProgression,
   onOpenAuth,
 }: SessionConsoleProps) {
+  const [updatingPace, setUpdatingPace] = useState(false);
   const activeExercises = getActiveExercises(exercises);
   const effectiveRequired = getEffectiveRequiredCount(
     activeExercises.length,
@@ -101,6 +117,20 @@ export function SessionConsole({
   const hiddenCount = Math.max(0, activeExercises.length - visibleExercises.length);
   const isSubsetVisible = visibleExercises.length > effectiveRequired;
   const timedExercises = visibleExercises.filter((e) => e.unit === 'seconds');
+
+  const weeklyProgression = currentUser
+    ? computeWeeklyProgressionStatus(currentUser, exercises, memberLogs, todayKey, settings)
+    : null;
+
+  const handleQuickPaceAction = async (action: ProgressionAction) => {
+    if (!currentUser || updatingPace) return;
+    setUpdatingPace(true);
+    try {
+      await onUpdateProgression({ action });
+    } finally {
+      setUpdatingPace(false);
+    }
+  };
 
   const isToday = selectedDate === todayKey;
   const isFuture = selectedDate > todayKey;
@@ -335,8 +365,16 @@ export function SessionConsole({
             const entry = session.exercises[ex.id];
             const checked = Boolean(entry?.completed);
             const isHiddenExercise = !visibleIdSet.has(ex.id);
-            const { target } = getUserExerciseTarget(currentUser, ex, selectedDate);
-            const shownTarget = checked && entry?.target ? entry.target : target;
+            const targetInfo = getUserExerciseTarget(currentUser, ex, selectedDate);
+            const shownTarget = checked && entry?.target ? entry.target : targetInfo.target;
+            const showHoldTag =
+              Boolean(currentUser) && isToday && targetInfo.isHolding && ex.weeklyIncrement > 0;
+            const showLevelUpTag =
+              Boolean(currentUser) &&
+              isToday &&
+              !targetInfo.isHolding &&
+              targetInfo.leveledUpThisWeek &&
+              ex.weeklyIncrement > 0;
 
             return (
               <button
@@ -356,6 +394,22 @@ export function SessionConsole({
                 <ExerciseGlyph kind={ex.icon} size={15} className="exercise-icon" />
                 <span className="exercise-label">
                   <strong>{formatExerciseAmount(shownTarget, ex.unit)}</strong> {ex.name}
+                  {showHoldTag && (
+                    <span
+                      className="exercise-prog-tag is-hold"
+                      title="Holding pace — target stays flat on Monday"
+                    >
+                      Hold
+                    </span>
+                  )}
+                  {showLevelUpTag && (
+                    <span
+                      className="exercise-prog-tag is-up"
+                      title="Earned Monday level-up this week"
+                    >
+                      ↑
+                    </span>
+                  )}
                 </span>
                 <span className="exercise-state">
                   {!currentUser
@@ -537,6 +591,135 @@ export function SessionConsole({
             </button>{' '}
             to log sessions.
           </p>
+        )}
+
+        {isToday && currentUser && weeklyProgression && weeklyProgression.progressingCount > 0 && (
+          <div
+            className={[
+              'progression-strip',
+              weeklyProgression.allHolding
+                ? 'is-holding'
+                : weeklyProgression.unlocked
+                  ? 'is-unlocked'
+                  : weeklyProgression.leveledUpThisWeek
+                    ? 'is-leveled-up'
+                    : !weeklyProgression.canStillUnlockThisWeek
+                      ? 'is-flat'
+                      : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            aria-label="Weekly progression status"
+          >
+            <div className="progression-strip-main">
+              <span className="progression-strip-icon" aria-hidden="true">
+                {weeklyProgression.allHolding ? <PauseIcon size={12} /> : <TrendUpIcon size={13} />}
+              </span>
+              {!weeklyProgression.allHolding && (
+                <span
+                  className="progression-pips"
+                  aria-hidden="true"
+                  title={`${weeklyProgression.qualifyingDays} of ${weeklyProgression.requiredDays} qualifying days this week`}
+                >
+                  {Array.from({ length: weeklyProgression.requiredDays }, (_, idx) => (
+                    <span
+                      key={idx}
+                      className={`progression-pip ${idx < weeklyProgression.qualifyingDays ? 'is-filled' : ''}`}
+                    />
+                  ))}
+                </span>
+              )}
+              <span className="progression-strip-copy">
+                {weeklyProgression.allHolding ? (
+                  <>
+                    <strong>Holding pace</strong> · Targets stay flat on Monday
+                  </>
+                ) : weeklyProgression.unlocked ? (
+                  <>
+                    <strong>Monday level-up unlocked!</strong> ({weeklyProgression.qualifyingDays}/
+                    {weeklyProgression.requiredDays} qualifying days)
+                  </>
+                ) : weeklyProgression.leveledUpThisWeek ? (
+                  <>
+                    <strong>Leveled up this week!</strong> · {weeklyProgression.qualifyingDays}/
+                    {weeklyProgression.requiredDays} days toward next Monday
+                  </>
+                ) : !weeklyProgression.canStillUnlockThisWeek ? (
+                  <>
+                    <strong>
+                      {weeklyProgression.qualifyingDays}/{weeklyProgression.requiredDays}
+                    </strong>{' '}
+                    qualifying days · Targets stay flat Monday
+                  </>
+                ) : (
+                  <>
+                    <strong>
+                      {weeklyProgression.qualifyingDays}/{weeklyProgression.requiredDays}
+                    </strong>{' '}
+                    qualifying {weeklyProgression.requiredDays === 1 ? 'day' : 'days'} toward Monday
+                    level-up
+                  </>
+                )}
+                {weeklyProgression.someHolding && !weeklyProgression.allHolding && (
+                  <span className="progression-partial-hold">
+                    {' '}
+                    · {weeklyProgression.holdingCount} holding
+                  </span>
+                )}
+              </span>
+            </div>
+
+            <div className="progression-strip-actions">
+              {weeklyProgression.allHolding ? (
+                <button
+                  type="button"
+                  className="progression-action-btn is-resume"
+                  disabled={updatingPace}
+                  onClick={() => void handleQuickPaceAction('resume')}
+                >
+                  <PlayIcon size={11} />
+                  <span>{updatingPace ? 'Updating…' : 'Resume weekly level-up'}</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className={`progression-action-btn ${weeklyProgression.hasStepBackTarget ? 'is-stepback' : ''}`}
+                    disabled={updatingPace}
+                    title={
+                      weeklyProgression.hasStepBackTarget
+                        ? `Drop back to last completed numbers (${weeklyProgression.stepBackPreviews
+                            .filter((p) => p.willStepBack)
+                            .map((p) => `${formatExerciseAmount(p.holdTarget, p.unit)} ${p.exerciseName}`)
+                            .join(' · ')}) and pause Monday increases`
+                        : 'Keep your current targets flat on Monday until you resume'
+                    }
+                    onClick={() => void handleQuickPaceAction('hold_last')}
+                  >
+                    <PauseIcon size={11} />
+                    <span>
+                      {updatingPace
+                        ? 'Updating…'
+                        : weeklyProgression.hasStepBackTarget
+                          ? 'Stay at last numbers'
+                          : 'Hold pace'}
+                    </span>
+                  </button>
+                  {weeklyProgression.someHolding && (
+                    <button
+                      type="button"
+                      className="progression-action-btn is-resume"
+                      disabled={updatingPace}
+                      onClick={() => void handleQuickPaceAction('resume')}
+                    >
+                      <PlayIcon size={11} />
+                      <span>Resume all</span>
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
         )}
 
         {isToday && !activeSlotToday && (
