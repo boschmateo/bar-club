@@ -1226,18 +1226,18 @@ export function AccountSettingsView({
         )}
       </section>
 
-      {/* Right column: My Badges, Reminders, Workouts, Club Rules, Badge Studio, Roster */}
+      {/* Right column: My Trophies, Reminders, Workouts, Club Rules, Badge Studio, Roster */}
       <div className="settings-stack">
         <section className="panel my-trophies-card">
           <div className="panel-head">
             <div>
-              <h2>My 3D Trophy Case</h2>
+              <h2>My Trophies</h2>
               <p className="panel-sub">
-                {myUnlockedPairs.length} unlocked of {(state.badges ?? []).filter((b) => b.active).length} club badges. Tap any coin to spin in 3D or pin it next to your name.
+                {myUnlockedPairs.length} earned of {(state.badges ?? []).filter((b) => b.active).length} club trophies. Tap any trophy to spin in 3D or pin it.
               </p>
             </div>
             <button type="button" className="btn btn-ghost btn-xs" onClick={onOpenTrophyCase}>
-              Full Case →
+              All Trophies →
             </button>
           </div>
 

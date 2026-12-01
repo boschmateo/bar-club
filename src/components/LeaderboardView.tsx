@@ -99,8 +99,6 @@ export function LeaderboardView({
   const periodLabel =
     period === 'week' ? 'This Week' : period === 'month' ? 'This Month' : 'All Time';
 
-  const totalUnlockedCount = (state.userBadges ?? []).length;
-
   const openMemberTrophies = (memberId: string) => {
     setTrophyMemberId(memberId);
     setSubTab('trophies');
@@ -109,7 +107,7 @@ export function LeaderboardView({
   return (
     <div className="leaderboard-layout">
       <div className="leaderboard-subnav">
-        <div className="seg-control" role="tablist" aria-label="Standings or Trophy Case">
+        <div className="seg-control" role="tablist" aria-label="Standings or Trophies">
           <button
             type="button"
             role="tab"
@@ -117,7 +115,7 @@ export function LeaderboardView({
             className={`seg-btn ${subTab === 'standings' ? 'is-active' : ''}`}
             onClick={() => setSubTab('standings')}
           >
-            Standings &amp; Map
+            Standings
           </button>
           <button
             type="button"
@@ -126,7 +124,7 @@ export function LeaderboardView({
             className={`seg-btn ${subTab === 'trophies' ? 'is-active' : ''}`}
             onClick={() => setSubTab('trophies')}
           >
-            3D Trophy Case ({totalUnlockedCount})
+            Trophies
           </button>
         </div>
       </div>
@@ -320,7 +318,7 @@ export function LeaderboardView({
                         </span>
                         <span className="table-role">
                           {row.member.role}
-                          {badgeCount > 0 ? ` · ${badgeCount} ${badgeCount === 1 ? 'badge' : 'badges'}` : ''}
+                          {badgeCount > 0 ? ` · ${badgeCount} ${badgeCount === 1 ? 'trophy' : 'trophies'}` : ''}
                         </span>
                       </div>
                       <div className="mobile-standing-streak">
@@ -498,10 +496,10 @@ export function LeaderboardView({
                           <button
                             type="button"
                             className="badge-count-link"
-                            title={`Open ${row.member.name}'s 3D Trophy Case`}
+                            title={`View ${row.member.name}'s trophies`}
                             onClick={() => openMemberTrophies(row.member.id)}
                           >
-                            {badgeCount} {badgeCount === 1 ? 'badge' : 'badges'}
+                            {badgeCount} {badgeCount === 1 ? 'trophy' : 'trophies'}
                           </button>
                         )}
                       </div>

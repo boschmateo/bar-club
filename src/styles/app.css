@@ -6925,128 +6925,244 @@ h3 {
   text-transform: uppercase;
 }
 
-/* Trophy Case Shelf -------------------------------------------------------- */
-.trophy-panel-head {
-  align-items: center;
-  gap: 12px;
+/* Trophies Gallery Surface ------------------------------------------------- */
+.trophies-surface {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
-.trophy-owner-block {
+.trophies-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 2px 2px 0;
+}
+
+.trophies-title-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.trophies-title-row h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 1.7rem;
+  line-height: 1;
+  text-transform: uppercase;
+  letter-spacing: 0.015em;
+}
+
+.trophies-header-right {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.trophy-owner-block h2 {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .trophy-member-select {
-  min-width: 170px;
+  min-width: 156px;
 }
 
-.trophy-filter-bar {
-  display: flex;
+.trophies-filter-pills {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
+  gap: 3px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  padding: 3px;
 }
 
-.trophy-empty {
-  padding: 24px 16px;
-  text-align: center;
+.trophies-filter-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 6px;
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.trophies-filter-btn:hover {
+  color: var(--ink-primary);
+}
+
+.trophies-filter-btn.is-active {
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  box-shadow: 0 1px 2px rgba(24, 25, 27, 0.08);
+}
+
+.trophies-band-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.trophies-band-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 1.15rem;
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+}
+
+.trophies-band-count {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
   color: var(--ink-muted);
-  border: 1px dashed var(--border-hairline);
-  border-radius: var(--radius-md);
-  font-size: 0.85rem;
 }
 
-.trophy-grid {
+.trophies-quiet-empty {
+  margin: 0;
+  padding: 18px 0 6px;
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+}
+
+/* Earned gallery shelf (open architectural display — zero boxy nested cards) */
+.trophies-earned-band {
+  background: linear-gradient(180deg, #ffffff 0%, #faf9f5 100%);
+}
+
+.trophies-shelf-row {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+  gap: 22px 16px;
+  align-items: start;
 }
 
-.trophy-tile {
-  position: relative;
+/* Signature 3D-Printed Desk Editions — dark charcoal architectural plinth */
+.trophies-physical-plinth {
+  background: radial-gradient(circle at 18% 0%, #272b34 0%, #191b20 58%, #14161a 100%);
+  border: 1px solid #2b2f38;
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  color: #f3f4f7;
+  box-shadow: 0 6px 24px rgba(24, 25, 27, 0.14);
+}
+
+.trophies-physical-plinth .trophies-band-head h2 {
+  color: #f7f8fa;
+}
+
+.trophies-plinth-sub {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  color: #a3aab8;
+}
+
+.trophies-plinth-tag {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: rgba(196, 62, 22, 0.22);
+  border: 1px solid rgba(235, 114, 74, 0.48);
+  color: #ffad91;
+  white-space: nowrap;
+}
+
+.trophies-plinth-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px 12px;
+}
+
+/* In Progress & Up Next — open frameless medallions on clean paper */
+.trophies-open-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(134px, 1fr));
+  gap: 22px 14px;
+  align-items: start;
+}
+
+/* Individual frameless sculptural medallion button */
+.trophy-medallion {
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 6px;
-  padding: 16px 10px 13px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-hairline);
-  background: var(--bg-surface);
+  gap: 7px;
+  padding: 10px 6px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
   color: var(--ink-primary);
-  transition:
-    transform var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out);
+  transition: transform 180ms var(--ease-out), background 160ms var(--ease-out);
 }
 
-.trophy-tile:hover {
-  transform: translateY(-2px);
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow-panel);
+.trophy-medallion:hover {
+  background: rgba(24, 25, 27, 0.035);
 }
 
-.trophy-tile.is-locked {
-  background: var(--bg-subtle);
-  border-style: dashed;
-  opacity: 0.88;
+.trophy-medallion:hover .trophy-medallion-stage {
+  transform: translateY(-4px) scale(1.035);
 }
 
-.trophy-tile.is-unlocked.is-physical {
-  border-color: var(--pm-border);
-  background: linear-gradient(180deg, #ffffff 0%, #fffaf8 100%);
+.trophy-medallion.is-on-dark {
+  color: #f3f5f9;
 }
 
-.trophy-pin-flag {
+.trophy-medallion.is-on-dark:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.trophy-medallion-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 200ms var(--ease-out);
+  filter: drop-shadow(0 8px 12px rgba(24, 25, 27, 0.2))
+    drop-shadow(0 2px 3px rgba(24, 25, 27, 0.14));
+}
+
+.trophy-medallion.is-locked .trophy-medallion-stage {
+  filter: drop-shadow(0 4px 6px rgba(24, 25, 27, 0.09));
+}
+
+.trophy-medallion.is-on-dark .trophy-medallion-stage {
+  filter: drop-shadow(0 10px 16px rgba(0, 0, 0, 0.55));
+}
+
+.trophy-medallion.is-on-dark.is-locked .trophy-medallion-stage {
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.42));
+}
+
+.trophy-pin-pip {
   position: absolute;
-  top: 7px;
-  left: 7px;
-  padding: 1px 5px;
-  border-radius: 4px;
+  bottom: -4px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 7px;
+  border-radius: 999px;
   background: var(--emerald-solid);
   color: #ffffff;
   font-family: var(--font-mono);
   font-size: 0.58rem;
   font-weight: 700;
   letter-spacing: 0.04em;
+  text-transform: uppercase;
+  box-shadow: 0 2px 5px rgba(20, 125, 85, 0.35);
+  white-space: nowrap;
 }
 
-.trophy-3d-flag {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--pm-soft);
-  border: 1px solid var(--pm-border);
-  color: var(--pm-ink);
-  font-family: var(--font-mono);
-  font-size: 0.58rem;
-  font-weight: 700;
-}
-
-.trophy-art-wrap {
-  width: 72px;
-  height: 72px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  filter: drop-shadow(0 5px 8px rgba(24, 25, 27, 0.16));
-}
-
-.trophy-tile.is-locked .trophy-art-wrap {
-  filter: none;
-}
-
-.trophy-tile-name {
+.trophy-medallion-name {
+  margin-top: 2px;
   font-family: var(--font-display);
   font-weight: 800;
   font-size: 0.96rem;
@@ -7055,26 +7171,59 @@ h3 {
   line-height: 1.1;
 }
 
-.trophy-tile-sub {
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  color: var(--ink-muted);
+.trophy-medallion.is-prominent .trophy-medallion-name {
+  font-size: 1.02rem;
 }
 
-.trophy-tile-bar {
-  width: 82%;
-  height: 4px;
+.trophy-medallion.is-locked .trophy-medallion-name {
+  color: var(--ink-secondary);
+}
+
+.trophy-medallion.is-on-dark.is-locked .trophy-medallion-name {
+  color: #c4cad6;
+}
+
+.trophy-medallion-meta {
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+  color: var(--ink-muted);
+  line-height: 1.25;
+}
+
+.trophy-medallion.is-on-dark .trophy-medallion-meta {
+  color: #939cad;
+}
+
+.trophy-medallion-progress {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.trophy-hairline-track {
+  width: 72%;
+  max-width: 96px;
+  height: 3px;
   border-radius: 999px;
   background: var(--border-hairline);
   overflow: hidden;
-  margin-top: 2px;
 }
 
-.trophy-tile-bar > span {
+.trophy-medallion.is-on-dark .trophy-hairline-track {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.trophy-hairline-track > span {
   display: block;
   height: 100%;
-  background: var(--am-solid);
   border-radius: 999px;
+  background: var(--am-solid);
+}
+
+.trophy-medallion.is-on-dark .trophy-hairline-track > span {
+  background: #f0835c;
 }
 
 /* Account My Trophy Case strip --------------------------------------------- */
@@ -7680,8 +7829,39 @@ h3 {
     height: 204px;
   }
 
-  .trophy-grid {
+  .trophies-header {
+    align-items: flex-start;
+  }
+
+  .trophies-header-right {
+    width: 100%;
+  }
+
+  .trophies-filter-pills {
+    width: 100%;
+    overflow-x: auto;
+  }
+
+  .trophies-filter-btn {
+    flex: 1 0 auto;
+    text-align: center;
+    padding: 6px 9px;
+    font-size: 0.74rem;
+  }
+
+  .trophies-physical-plinth {
+    padding: 16px 12px;
+  }
+
+  .trophies-plinth-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 8px;
+  }
+
+  .trophies-shelf-row,
+  .trophies-open-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px 8px;
   }
 
   .trophy-member-select {
@@ -7690,5 +7870,12 @@ h3 {
 
   .badge-unlock-toast {
     bottom: calc(var(--bottom-nav-h) + 14px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 400px) {
+  .trophies-shelf-row,
+  .trophies-open-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, memo, useEffect, useState } from 'react';
 import type {
   BadgeDefinition,
   ClubSettings,
@@ -43,7 +43,7 @@ interface BadgeInspectModalProps {
 
 const PHYSICAL_STEP_ORDER: readonly PhysicalBadgeStatus[] = ['queued', 'printed', 'handed_over'];
 
-export function BadgeInspectModal({
+export const BadgeInspectModal = memo(function BadgeInspectModal({
   badge,
   award,
   owner,
@@ -239,7 +239,7 @@ export function BadgeInspectModal({
             )}
 
             <div className="badge-modal-actions">
-              <span className="badge-drag-hint">Drag badge to spin 360° · Flip for engraved back</span>
+              <span className="badge-drag-hint">Drag to spin 360° · Flip for engraved back</span>
               {isOwnAward && onPinBadge && (
                 <button
                   type="button"
@@ -256,4 +256,4 @@ export function BadgeInspectModal({
       </div>
     </div>
   );
-}
+});

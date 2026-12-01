@@ -354,59 +354,107 @@ export function buildInteractiveBadgeSceneObject(
   const backPts = getShapePolygon(badge.shape, 0.86);
 
   if (locked) {
-    // Translucent frosted CAD blueprint + crisp wireframe edges
+    // Sculpted solid matte pewter / satin graphite locked medallion (zero overlapping
+    // transparent shells -> zero WebGL sort-flipping or z-fighting stutter in Firefox/Safari)
+    const pewterRimMat = track(
+      new THREE.MeshStandardMaterial({
+        color: '#6b7382',
+        metalness: 0.62,
+        roughness: 0.42,
+      }),
+    );
+    const pewterWellMat = track(
+      new THREE.MeshStandardMaterial({
+        color: '#2d323c',
+        metalness: 0.25,
+        roughness: 0.68,
+      }),
+    );
+    const pewterEmblemMat = track(
+      new THREE.MeshStandardMaterial({
+        color: '#9aa3b2',
+        metalness: 0.55,
+        roughness: 0.38,
+      }),
+    );
+
+    // Core solid body (bevel reaches z = +-1.65)
     const bodyShape = makeShapeFromPoints(outerPts, scaleMm);
     const bodyGeom = track(
       new THREE.ExtrudeGeometry(bodyShape, {
-        depth: 2.8,
+        depth: 2.5,
         bevelEnabled: true,
         bevelThickness: 0.4,
-        bevelSize: 0.35,
+        bevelSize: 0.38,
         bevelSegments: 3,
       }),
     );
-    bodyGeom.translate(0, 0, -1.4);
+    bodyGeom.translate(0, 0, -1.25);
+    badgeAssembly.add(new THREE.Mesh(bodyGeom, pewterRimMat));
 
-    const glassMat = track(
-      new THREE.MeshPhysicalMaterial({
-        color: '#6e7c94',
-        metalness: 0.15,
-        roughness: 0.35,
-        transparent: true,
-        opacity: 0.24,
+    // Raised outer rim bezel sitting cleanly proud of the body
+    const rimShape = makeShapeFromPoints(outerPts, scaleMm);
+    rimShape.holes.push(makeHoleFromPoints(innerPts, scaleMm));
+    const rimGeom = track(
+      new THREE.ExtrudeGeometry(rimShape, {
+        depth: 0.58,
+        bevelEnabled: true,
+        bevelThickness: 0.2,
+        bevelSize: 0.18,
+        bevelSegments: 2,
       }),
     );
-    badgeAssembly.add(new THREE.Mesh(bodyGeom, glassMat));
+    rimGeom.translate(0, 0, 1.38);
+    badgeAssembly.add(new THREE.Mesh(rimGeom, pewterRimMat));
 
-    const wireGeom = track(new THREE.EdgesGeometry(bodyGeom, 24));
-    const wireMat = track(new THREE.LineBasicMaterial({ color: '#9bb0cf', transparent: true, opacity: 0.82 }));
-    badgeAssembly.add(new THREE.LineSegments(wireGeom, wireMat));
+    // Recessed matte charcoal well strictly clear of the body front face (z = 1.72 > 1.65)
+    const wellShape = makeShapeFromPoints(innerPts, scaleMm);
+    const wellGeom = track(new THREE.ShapeGeometry(wellShape, 24));
+    wellGeom.translate(0, 0, 1.72);
+    badgeAssembly.add(new THREE.Mesh(wellGeom, pewterWellMat));
 
+    // Raised matte-silver emblem strictly proud of the well (z = 1.76 -> 2.48, zero overlap!)
     const prims = getEmblemPrimitives(badge.icon);
-    const embMat = track(
-      new THREE.MeshStandardMaterial({
-        color: '#a3b3cc',
-        metalness: 0.35,
-        roughness: 0.45,
-        transparent: true,
-        opacity: 0.62,
-      }),
-    );
     for (const prim of prims) {
       for (const s of primitiveToShapes(prim, scaleMm)) {
         const g = track(
           new THREE.ExtrudeGeometry(s, {
-            depth: 0.85,
+            depth: 0.65,
             bevelEnabled: true,
-            bevelThickness: 0.12,
-            bevelSize: 0.1,
+            bevelThickness: 0.14,
+            bevelSize: 0.12,
             bevelSegments: 2,
           }),
         );
-        g.translate(0, 0, 1.45);
-        badgeAssembly.add(new THREE.Mesh(g, embMat));
+        g.translate(0, 0, 1.76);
+        badgeAssembly.add(new THREE.Mesh(g, pewterEmblemMat));
       }
     }
+
+    // Crisp engraved reverse face on locked badge too ("UNCLAIMED BLUEPRINT")
+    const backShape = makeShapeFromPoints(backPts, scaleMm);
+    const backGeom = track(new THREE.ShapeGeometry(backShape, 24));
+    const posAttr = backGeom.attributes.position;
+    const uvs = new Float32Array(posAttr.count * 2);
+    for (let i = 0; i < posAttr.count; i++) {
+      uvs[i * 2] = 1 - (posAttr.getX(i) / scaleMm + 0.5);
+      uvs[i * 2 + 1] = posAttr.getY(i) / scaleMm + 0.5;
+    }
+    backGeom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    const backTex = createEngravedBackTexture(badge, null, ownerName);
+    if (backTex) track(backTex);
+    const backMat = track(
+      new THREE.MeshStandardMaterial({
+        color: '#d8dee8',
+        map: backTex ?? undefined,
+        metalness: 0.3,
+        roughness: 0.55,
+        side: THREE.BackSide,
+      }),
+    );
+    const backMesh = new THREE.Mesh(backGeom, backMat);
+    backMesh.position.z = -1.72;
+    badgeAssembly.add(backMesh);
 
     root.add(badgeAssembly);
     return {

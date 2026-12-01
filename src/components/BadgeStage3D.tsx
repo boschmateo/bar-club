@@ -107,9 +107,22 @@ export default function BadgeStage3D({
     return () => window.removeEventListener('deviceorientation', onOrientation);
   }, [tiltEnabled]);
 
+  const awardKey = award
+    ? `${award.userId}:${award.badgeId}:${award.editionNumber}:${award.dedication}`
+    : 'locked';
+  const badgeVisualKey = `${badge.id}:${badge.shape}:${badge.material}:${badge.icon}:${badge.isPhysical ? 1 : 0}:${badge.name}`;
+  const sceneInputsRef = useRef({ badge, award, ownerName, stlPreview });
+  sceneInputsRef.current = { badge, award, ownerName, stlPreview };
+
   useEffect(() => {
     const container = hostRef.current;
     if (!container) return;
+    const {
+      badge: curBadge,
+      award: curAward,
+      ownerName: curOwnerName,
+      stlPreview: curStlPreview,
+    } = sceneInputsRef.current;
 
     const prefersReduced =
       typeof window !== 'undefined' &&
@@ -165,10 +178,10 @@ export default function BadgeStage3D({
     const fillLight = new THREE.HemisphereLight(0xffffff, 0x262932, 0.55);
     scene.add(fillLight);
 
-    const { group: badgeObj, dispose: disposeBadge } = buildInteractiveBadgeSceneObject(badge, {
-      award,
-      ownerName,
-      stlPreview,
+    const { group: badgeObj, dispose: disposeBadge } = buildInteractiveBadgeSceneObject(curBadge, {
+      award: curAward,
+      ownerName: curOwnerName,
+      stlPreview: curStlPreview,
     });
     scene.add(badgeObj);
 
@@ -187,25 +200,32 @@ export default function BadgeStage3D({
 
     let rafId = 0;
     let lastBackFlag = false;
+    let lastFrameTime = performance.now();
 
-    const animate = () => {
+    const animate = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
+      lastFrameTime = now;
+      const frameScale = dt * 60;
+
       const s = stateRef.current;
       if (!s.dragging) {
-        s.rotY += s.velY;
-        s.rotX = Math.max(-0.85, Math.min(0.85, s.rotX + s.velX));
-        s.velX *= 0.92;
-        s.velY *= 0.94;
-        if (Math.abs(s.velX) < 0.0005) s.velX = 0;
-        if (Math.abs(s.velY) < 0.0005) s.velY = 0;
-        s.currentFlipY += (s.targetFlipY - s.currentFlipY) * 0.14;
-        if (s.autoFloat) s.phase += 0.022;
+        s.rotY += s.velY * frameScale;
+        s.rotX = Math.max(-0.85, Math.min(0.85, s.rotX + s.velX * frameScale));
+        const dampX = Math.pow(0.92, frameScale);
+        const dampY = Math.pow(0.94, frameScale);
+        s.velX *= dampX;
+        s.velY *= dampY;
+        if (Math.abs(s.velX) < 0.0004) s.velX = 0;
+        if (Math.abs(s.velY) < 0.0004) s.velY = 0;
+        s.currentFlipY += (s.targetFlipY - s.currentFlipY) * (1 - Math.pow(0.86, frameScale));
+        if (s.autoFloat) s.phase += dt * 1.25;
       }
 
       const floatX = s.autoFloat && !s.dragging ? Math.sin(s.phase * 0.9) * 0.08 : 0;
       const floatY = s.autoFloat && !s.dragging ? Math.cos(s.phase * 0.65) * 0.16 : 0;
       badgeObj.rotation.x = Math.max(-0.95, Math.min(0.95, s.rotX + floatX + s.tiltX));
       badgeObj.rotation.y = s.rotY + s.currentFlipY + floatY + s.tiltY;
-      badgeObj.position.y = s.autoFloat ? Math.sin(s.phase * 1.1) * 0.04 : 0;
+      badgeObj.position.y = s.autoFloat ? Math.sin(s.phase * 1.1) * 0.035 : 0;
 
       const normY = ((badgeObj.rotation.y % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
       const isBack = normY > Math.PI / 2 && normY < (Math.PI * 3) / 2;
@@ -230,7 +250,7 @@ export default function BadgeStage3D({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [badge, award, ownerName, stlPreview]);
+  }, [badgeVisualKey, awardKey, ownerName, stlPreview]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button')) return;
@@ -277,7 +297,7 @@ export default function BadgeStage3D({
         <div className="badge-stage-hud">
           <span className="badge-hud-tag">
             {showingBack ? 'BACK · ENGRAVED' : 'FRONT'} ·{' '}
-            {stlPreview ? 'STL + STAND' : award ? '3D PBR' : 'WIREFRAME'}
+            {stlPreview ? 'STL + STAND' : award ? '3D PBR' : 'LOCKED'}
           </span>
           {badge.isPhysical && (
             <span className="badge-hud-tag is-physical">

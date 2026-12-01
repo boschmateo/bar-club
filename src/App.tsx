@@ -253,13 +253,15 @@ export function App() {
     };
   }, []);
 
-  // Live 1-second clock so countdowns and block boundaries transition automatically without reload
+  // Live 1-second clock only on countdown views (and paused while inspecting a 3D trophy)
   useEffect(() => {
+    if ((activeView !== 'board' && activeView !== 'matrix') || inspectedBadge) return;
+    setNowMs(Date.now());
     const id = window.setInterval(() => {
       setNowMs(Date.now());
     }, 1000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [activeView, inspectedBadge]);
 
   const hydrate = useCallback(async (options: { force?: boolean } = {}) => {
     const now = Date.now();
@@ -1010,6 +1012,15 @@ export function App() {
     [],
   );
 
+  const handleCloseInspectBadge = useCallback(() => {
+    setInspectedBadge(null);
+  }, []);
+
+  const badgeUnlockCounts = useMemo(
+    () => getBadgeUnlockCounts(state?.userBadges),
+    [state?.userBadges],
+  );
+
   const handleOpenTrophyCase = useCallback(() => {
     triggerHaptic('tap');
     setLeaderboardTab('trophies');
@@ -1307,7 +1318,6 @@ export function App() {
           (state.userBadges ?? []).find(
             (ub) => ub.userId === inspectedBadge.ownerId && ub.badgeId === inspectedBadge.badgeId,
           ) ?? null;
-        const unlockCounts = getBadgeUnlockCounts(state.userBadges);
         return (
           <BadgeInspectModal
             badge={badgeDef}
@@ -1318,10 +1328,10 @@ export function App() {
             exercises={state.exercises}
             settings={state.settings}
             todayKey={todayKey}
-            unlockedByCount={unlockCounts.get(badgeDef.id) ?? 0}
+            unlockedByCount={badgeUnlockCounts.get(badgeDef.id) ?? 0}
             totalMembers={state.members.length}
             initialStlPreview={inspectedBadge.stlPreview}
-            onClose={() => setInspectedBadge(null)}
+            onClose={handleCloseInspectBadge}
             onPinBadge={handlePinBadge}
             onUpdatePhysicalStatus={handleUpdateBadgePhysicalStatus}
           />
@@ -1360,13 +1370,13 @@ export function App() {
           />
           <div className="badge-unlock-toast-copy">
             <strong>
-              Badge Unlocked: {badgeToast.badge.name}
+              Trophy Unlocked: {badgeToast.badge.name}
               {badgeToast.extraCount > 0 ? ` (+${badgeToast.extraCount})` : ''}
             </strong>
             <span>
               {badgeToast.badge.isPhysical
-                ? '3D Print Edition queued for your desk!'
-                : 'Added permanently to your Trophy Case.'}
+                ? '3D Print Edition queued for your desk.'
+                : 'Added permanently to your trophies.'}
             </span>
           </div>
           <button
