@@ -4,6 +4,7 @@ import {
   formatMonthHeading,
   formatShortDate,
   getMonthCalendarGrid,
+  isEditableDate,
 } from '../lib/dates';
 import { triggerHaptic } from '../lib/audio';
 import {
@@ -294,7 +295,7 @@ export function MonthlyCalendar({
                     ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }}
               >
-                Log this day ↑
+                {isEditableDate(selectedDate, todayKey) ? 'Log this day ↑' : 'View this day ↑'}
               </button>
             )}
           </div>

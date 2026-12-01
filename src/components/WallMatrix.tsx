@@ -7,6 +7,7 @@ import {
   formatWeekdayShort,
   getDaysInMonth,
   getRecentWorkdays,
+  isEditableDate,
   isWeekendKey,
   parseDateKey,
 } from '../lib/dates';
@@ -70,7 +71,7 @@ export function WallMatrix({
               ? `Last ${dateKeys.length} ${showWeekends ? 'days' : 'office days'} side by side.`
               : `${formatMonthHeading(currentYear, currentMonth)} to date.`}{' '}
             {currentUserId ? (
-              'Click any AM, PM, or Night slice on your highlighted row to toggle.'
+              'Click any AM, PM, or Night slice for today or yesterday on your highlighted row to toggle.'
             ) : (
               <>
                 <button type="button" className="link-btn" onClick={() => onOpenAuth('login')}>
@@ -176,6 +177,8 @@ export function WallMatrix({
                     const statuses = { am: amSt, pm: pmSt, night: ntSt };
                     const full = amSt.done && pmSt.done && ntSt.done;
                     const wknd = isWeekendKey(dateKey);
+                    const editable = isEditableDate(dateKey, todayKey);
+                    const canToggle = isMe && editable;
 
                     return (
                       <td
@@ -185,19 +188,24 @@ export function WallMatrix({
                         <div className={`matrix-tile is-three ${full ? 'is-full' : ''}`}>
                           {SESSION_PERIODS.map((slot) => {
                             const st = statuses[slot];
+                            const suffix = canToggle
+                              ? ' (click to toggle)'
+                              : isMe
+                                ? ' (locked — only today and yesterday can be edited)'
+                                : '';
                             return (
                               <button
                                 key={slot}
                                 type="button"
-                                className={`matrix-half is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''} ${!isMe ? 'is-readonly' : ''}`}
-                                disabled={!isMe}
+                                className={`matrix-half is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''} ${!canToggle ? 'is-readonly' : ''} ${isMe && !editable ? 'is-locked' : ''}`}
+                                disabled={!canToggle}
                                 onClick={() => {
-                                  if (!isMe) return;
+                                  if (!canToggle) return;
                                   triggerHaptic('tap');
                                   onToggleOwnSession(dateKey, slot);
                                 }}
-                                title={`${item.member.name} · ${formatShortDate(dateKey)} ${SLOT_NAMES[slot]}: ${st.done ? 'Complete' : `${st.completedCount}/${st.totalCount}`}${isMe ? ' (click to toggle)' : ''}`}
-                                aria-label={`${item.member.name} ${SLOT_NAMES[slot]} session for ${formatShortDate(dateKey)}`}
+                                title={`${item.member.name} · ${formatShortDate(dateKey)} ${SLOT_NAMES[slot]}: ${st.done ? 'Complete' : `${st.completedCount}/${st.totalCount}`}${suffix}`}
+                                aria-label={`${item.member.name} ${SLOT_NAMES[slot]} session for ${formatShortDate(dateKey)}${isMe && !editable ? ' (locked)' : ''}`}
                               >
                                 {st.done ? (
                                   <CheckIcon size={9} />
@@ -248,7 +256,9 @@ export function WallMatrix({
             Emerald border = 3/3 Sweep
           </span>
         </div>
-        <span className="matrix-tip">Each person can only toggle their own sessions.</span>
+        <span className="matrix-tip">
+          You can only toggle your own sessions for today and yesterday.
+        </span>
       </div>
     </section>
   );

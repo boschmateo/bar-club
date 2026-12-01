@@ -25,6 +25,24 @@ export function addDays(dateKey: string, delta: number): string {
   return formatDateKey(date);
 }
 
+/** Users can log or modify today and up to 1 day back (yesterday). */
+export const MAX_BACKFILL_DAYS = 1;
+
+export function getMinEditableDateKey(
+  todayKey: string,
+  maxBackfillDays = MAX_BACKFILL_DAYS,
+): string {
+  return addDays(todayKey, -Math.max(0, Math.floor(maxBackfillDays)));
+}
+
+export function isEditableDate(dateKey: string, todayKey: string): boolean {
+  return dateKey >= getMinEditableDateKey(todayKey) && dateKey <= todayKey;
+}
+
+export function isLockedPastDate(dateKey: string, todayKey: string): boolean {
+  return dateKey < getMinEditableDateKey(todayKey);
+}
+
 export function isWeekendKey(dateKey: string): boolean {
   const day = parseDateKey(dateKey).getDay();
   return day === 0 || day === 6;
