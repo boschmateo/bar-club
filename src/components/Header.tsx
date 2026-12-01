@@ -73,11 +73,11 @@ export function Header({
           >
             <span className="brand-mark">
               <img
-                src="/logo-128.png?v=2"
+                src="/logo-128.png?v=3"
                 alt=""
                 className="brand-logo-img"
-                width={38}
-                height={38}
+                width={40}
+                height={40}
               />
             </span>
             <span className="brand-copy">
