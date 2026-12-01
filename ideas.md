@@ -56,7 +56,7 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 | [IDEA-007](#idea-007-earned-weekly-progression--option-to-hold-previous-numbers) | Earned weekly progression & option to hold previous numbers | `feature` | `todo` | L | `IDEA-003` (done) | _TBD_ |
 | [IDEA-008](#idea-008-unlockable--collectible-badges) | Unlockable & collectible badges | `feature` | `todo` | L | `IDEA-003` (done) | _TBD_ |
 | [IDEA-009](#idea-009-search-for-cheap-domains-for-spbaroffice) | Search for cheap domains for `spbaroffice` | `research` | `todo` | XS | — | _TBD_ |
-| [IDEA-010](#idea-010-live-bereal-style-daily-time-blocks-lock-past--upcoming-slots) | Live BeReal-style daily time blocks (lock past & upcoming slots) | `feature` | `in-review` | M–L | — | [PR #4](https://github.com/boschmateo/bar-club/pull/4) |
+| [IDEA-010](#idea-010-live-bereal-style-daily-time-blocks-lock-past--upcoming-slots) | Live BeReal-style daily time blocks (lock past & upcoming slots) | `feature` | `done` | M–L | — | [PR #4](https://github.com/boschmateo/bar-club/pull/4) |
 
 ---
 
@@ -509,7 +509,7 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 
 ### IDEA-010: Live BeReal-style daily time blocks (lock past & upcoming slots)
 - **Type:** `feature`
-- **Status:** `in-review`
+- **Status:** `done`
 - **Size:** M–L
 - **Suggested Branch:** `feat/idea-010-live-time-blocks`
 - **Depends On:** None (supersedes `IDEA-001`'s 1-day backfill window)
