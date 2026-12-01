@@ -295,8 +295,9 @@ export function AdminBadgeStudio({
         </button>
       </div>
 
-      {/* 1. Physical 3D-Print & Handover Queue */}
-      <div className="studio-subblock">
+      <div className="studio-body">
+        {/* 1. Physical 3D-Print & Handover Queue */}
+        <div className="studio-subblock">
         <div className="studio-subhead">
           <h3>3D Print &amp; Handover Queue</h3>
           <span className="rule-badge">
@@ -708,6 +709,7 @@ export function AdminBadgeStudio({
           {msg.text}
         </p>
       )}
+      </div>
     </section>
   );
 }

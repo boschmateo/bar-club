@@ -95,6 +95,8 @@ export const TrophyCasePanel = memo(function TrophyCasePanel({
       .filter((i) => !i.award && i.progress.pct > 0)
       .sort((a, b) => b.progress.pct - a.progress.pct || a.badge.sortOrder - b.badge.sortOrder);
 
+    const inProgressNonPhysical = inProgress.filter((i) => !i.badge.isPhysical);
+
     const remaining = items
       .filter((i) => !i.award && !i.badge.isPhysical && i.progress.pct === 0)
       .sort((a, b) => a.badge.sortOrder - b.badge.sortOrder);
@@ -103,7 +105,7 @@ export const TrophyCasePanel = memo(function TrophyCasePanel({
       (i) => i.badge.isPhysical && i.award?.physicalStatus === 'handed_over',
     ).length;
 
-    return { earned, physical, inProgress, remaining, printedCount };
+    return { earned, physical, inProgress, inProgressNonPhysical, remaining, printedCount };
   }, [items]);
 
   if (!owner) {
@@ -287,15 +289,19 @@ export const TrophyCasePanel = memo(function TrophyCasePanel({
             </section>
           )}
 
-          {/* 3. In Progress (closest to unlock) */}
-          {sections.inProgress.length > 0 && (
+          {/* 3. In Progress (closest to unlock, excluding physical editions already featured above) */}
+          {sections.inProgressNonPhysical.length > 0 && (
             <section className="panel trophies-collection-band" aria-label="In progress trophies">
               <div className="trophies-band-head">
                 <h2>In Progress</h2>
-                <span className="trophies-band-count">{sections.inProgress.length} active</span>
+                <span className="trophies-band-count">
+                  {sections.inProgressNonPhysical.length} active
+                </span>
               </div>
               <div className="trophies-open-grid">
-                {sections.inProgress.map((item) => renderTrophyButton(item, { size: 70 }))}
+                {sections.inProgressNonPhysical.map((item) =>
+                  renderTrophyButton(item, { size: 70 }),
+                )}
               </div>
             </section>
           )}

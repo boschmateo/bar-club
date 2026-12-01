@@ -1242,28 +1242,32 @@ export function AccountSettingsView({
           </div>
 
           {myUnlockedPairs.length === 0 ? (
-            <p className="field-help">
-              Complete your first session on the board to unlock your first 3D badge.
-            </p>
+            <div className="my-trophies-body">
+              <p className="field-help">
+                Complete your first session on the board to unlock your first trophy.
+              </p>
+            </div>
           ) : (
-            <div className="my-trophies-strip">
-              {myUnlockedPairs.slice(0, 6).map(({ badge, award }) => (
-                <button
-                  key={badge.id}
-                  type="button"
-                  className={`mini-trophy-pill ${me.pinnedBadgeId === badge.id ? 'is-pinned' : ''}`}
-                  onClick={() => onInspectBadge(badge, me, award)}
-                >
-                  <BadgeCoin2D
-                    shape={badge.shape}
-                    material={badge.material}
-                    icon={badge.icon}
-                    size={38}
-                  />
-                  <span className="mini-trophy-name">{badge.name}</span>
-                  <span className="mini-trophy-ed">{formatEdition(award.editionNumber)}</span>
-                </button>
-              ))}
+            <div className="my-trophies-body">
+              <div className="my-trophies-strip">
+                {myUnlockedPairs.slice(0, 6).map(({ badge, award }) => (
+                  <button
+                    key={badge.id}
+                    type="button"
+                    className={`mini-trophy-pill ${me.pinnedBadgeId === badge.id ? 'is-pinned' : ''}`}
+                    onClick={() => onInspectBadge(badge, me, award)}
+                  >
+                    <BadgeCoin2D
+                      shape={badge.shape}
+                      material={badge.material}
+                      icon={badge.icon}
+                      size={38}
+                    />
+                    <span className="mini-trophy-name">{badge.name}</span>
+                    <span className="mini-trophy-ed">{formatEdition(award.editionNumber)}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
         </section>

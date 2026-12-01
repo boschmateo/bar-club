@@ -150,7 +150,7 @@ export const BadgeInspectModal = memo(function BadgeInspectModal({
                 award={award}
                 ownerName={owner?.name ?? null}
                 initialStlPreview={initialStlPreview}
-                canExportStl={Boolean(currentUser?.isAdmin || badge.isPhysical)}
+                canExportStl={Boolean(currentUser?.isAdmin)}
               />
             </Suspense>
           </div>

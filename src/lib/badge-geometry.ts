@@ -321,18 +321,53 @@ export interface DisplayBadgeOptions {
   award: UserBadge | null;
   ownerName: string | null;
   stlPreview: boolean;
+  showStand?: boolean;
+}
+
+/**
+ * Helper to attach the Universal 8-deg Mini Upright Stand beneath any 34mm badge
+ * assembly, tilting the badge cleanly back 8 deg into the 3.95mm cradle slot.
+ */
+function attachStandToAssembly(
+  badgeAssembly: THREE.Group,
+  medalGroup: THREE.Group,
+  scaleMm: number,
+  stlPreview: boolean,
+  bumpTex: THREE.CanvasTexture | null,
+  track: <T extends { dispose: () => void }>(item: T) => T,
+): void {
+  // Tilt medal 8 deg backward into the slot and seat its bottom edge onto the 2.6mm slot floor
+  medalGroup.position.set(0, 3.2, 0.25);
+  medalGroup.rotation.x = -(STAND_TILT_DEG * Math.PI) / 180;
+
+  const standMat = track(
+    new THREE.MeshStandardMaterial({
+      color: stlPreview ? '#2c303a' : '#3d4350',
+      roughness: stlPreview ? 0.68 : 0.48,
+      metalness: stlPreview ? 0.12 : 0.42,
+      bumpMap: stlPreview && bumpTex ? bumpTex : undefined,
+      bumpScale: 0.035,
+    }),
+  );
+
+  const standGeom = track(buildUniversalStandGeometry());
+  const standMesh = new THREE.Mesh(standGeom, standMat);
+  // Print-bed orientation has Z = up; rotateX(-PI/2) puts Z -> +Y (up) and +Y -> -Z (back)
+  standMesh.rotation.x = -Math.PI / 2;
+  standMesh.position.set(0, -scaleMm * 0.455, 0.1);
+  badgeAssembly.add(standMesh);
 }
 
 /**
  * Builds the interactive studio PBR Three.js scene object for the 3D Inspection Stage.
- * Returns { root, disposables } so callers can dispose every geometry, material, and
+ * Returns { group, dispose } so callers can dispose every geometry, material, and
  * procedural texture cleanly on unmount (critical for iPhone Safari WebGL memory).
  */
 export function buildInteractiveBadgeSceneObject(
   badge: BadgeDefinition,
   options: DisplayBadgeOptions,
 ): { group: THREE.Group; dispose: () => void } {
-  const { award, ownerName, stlPreview } = options;
+  const { award, ownerName, stlPreview, showStand = false } = options;
   const locked = !award && !stlPreview;
   const palette = getMaterialPalette(badge.material);
   const disposables: Array<{ dispose: () => void }> = [];
@@ -342,12 +377,14 @@ export function buildInteractiveBadgeSceneObject(
     return item;
   };
 
-  // Normalize display scale so 34mm fits comfortably in ~2.2 Three.js world units
-  const worldScale = 2.15 / PHYSICAL_BADGE_MM;
+  // Scale slightly tighter when stand is visible so medal + full plinth stay generously framed
+  const worldScale = (showStand ? 1.88 : 2.15) / PHYSICAL_BADGE_MM;
   const scaleMm = PHYSICAL_BADGE_MM;
   const root = new THREE.Group();
   const badgeAssembly = new THREE.Group();
   badgeAssembly.scale.setScalar(worldScale);
+  const medalGroup = new THREE.Group();
+  badgeAssembly.add(medalGroup);
 
   const outerPts = getShapePolygon(badge.shape, 1.0);
   const innerPts = getShapePolygon(badge.shape, 0.845);
@@ -378,7 +415,6 @@ export function buildInteractiveBadgeSceneObject(
       }),
     );
 
-    // Core solid body (bevel reaches z = +-1.65)
     const bodyShape = makeShapeFromPoints(outerPts, scaleMm);
     const bodyGeom = track(
       new THREE.ExtrudeGeometry(bodyShape, {
@@ -390,9 +426,8 @@ export function buildInteractiveBadgeSceneObject(
       }),
     );
     bodyGeom.translate(0, 0, -1.25);
-    badgeAssembly.add(new THREE.Mesh(bodyGeom, pewterRimMat));
+    medalGroup.add(new THREE.Mesh(bodyGeom, pewterRimMat));
 
-    // Raised outer rim bezel sitting cleanly proud of the body
     const rimShape = makeShapeFromPoints(outerPts, scaleMm);
     rimShape.holes.push(makeHoleFromPoints(innerPts, scaleMm));
     const rimGeom = track(
@@ -405,15 +440,13 @@ export function buildInteractiveBadgeSceneObject(
       }),
     );
     rimGeom.translate(0, 0, 1.38);
-    badgeAssembly.add(new THREE.Mesh(rimGeom, pewterRimMat));
+    medalGroup.add(new THREE.Mesh(rimGeom, pewterRimMat));
 
-    // Recessed matte charcoal well strictly clear of the body front face (z = 1.72 > 1.65)
     const wellShape = makeShapeFromPoints(innerPts, scaleMm);
     const wellGeom = track(new THREE.ShapeGeometry(wellShape, 24));
     wellGeom.translate(0, 0, 1.72);
-    badgeAssembly.add(new THREE.Mesh(wellGeom, pewterWellMat));
+    medalGroup.add(new THREE.Mesh(wellGeom, pewterWellMat));
 
-    // Raised matte-silver emblem strictly proud of the well (z = 1.76 -> 2.48, zero overlap!)
     const prims = getEmblemPrimitives(badge.icon);
     for (const prim of prims) {
       for (const s of primitiveToShapes(prim, scaleMm)) {
@@ -427,11 +460,10 @@ export function buildInteractiveBadgeSceneObject(
           }),
         );
         g.translate(0, 0, 1.76);
-        badgeAssembly.add(new THREE.Mesh(g, pewterEmblemMat));
+        medalGroup.add(new THREE.Mesh(g, pewterEmblemMat));
       }
     }
 
-    // Crisp engraved reverse face on locked badge too ("UNCLAIMED BLUEPRINT")
     const backShape = makeShapeFromPoints(backPts, scaleMm);
     const backGeom = track(new THREE.ShapeGeometry(backShape, 24));
     const posAttr = backGeom.attributes.position;
@@ -454,7 +486,12 @@ export function buildInteractiveBadgeSceneObject(
     );
     const backMesh = new THREE.Mesh(backGeom, backMat);
     backMesh.position.z = -1.72;
-    badgeAssembly.add(backMesh);
+    medalGroup.add(backMesh);
+
+    if (showStand) {
+      attachStandToAssembly(badgeAssembly, medalGroup, scaleMm, false, null, track);
+      badgeAssembly.position.y = -0.05;
+    }
 
     root.add(badgeAssembly);
     return {
@@ -466,39 +503,29 @@ export function buildInteractiveBadgeSceneObject(
   }
 
   if (stlPreview) {
-    // Dual-tone matte PLA+ print preview seated inside its Universal 8-deg Upright Mini Stand!
+    // Dual-tone matte PLA+ print preview (34mm x 3.6mm, Z-swap 2.4mm)
     const bumpTex = createPlaLayerBumpTexture();
     if (bumpTex) track(bumpTex);
 
     const plaBaseMat = track(
       new THREE.MeshStandardMaterial({
         color: palette.plaBase,
-        roughness: 0.78,
-        metalness: 0.05,
+        roughness: 0.76,
+        metalness: 0.06,
         bumpMap: bumpTex ?? undefined,
-        bumpScale: 0.06,
+        bumpScale: 0.055,
       }),
     );
     const plaTopMat = track(
       new THREE.MeshStandardMaterial({
         color: palette.plaTop,
-        roughness: 0.56,
+        roughness: 0.54,
         metalness: 0.16,
         bumpMap: bumpTex ?? undefined,
-        bumpScale: 0.05,
-      }),
-    );
-    const standMat = track(
-      new THREE.MeshStandardMaterial({
-        color: '#252830',
-        roughness: 0.76,
-        metalness: 0.08,
-        bumpMap: bumpTex ?? undefined,
-        bumpScale: 0.04,
+        bumpScale: 0.045,
       }),
     );
 
-    const medalGroup = new THREE.Group();
     const baseShape = makeShapeFromPoints(outerPts, scaleMm);
     const baseGeom = track(
       new THREE.ExtrudeGeometry(baseShape, {
@@ -509,6 +536,7 @@ export function buildInteractiveBadgeSceneObject(
         bevelSegments: 2,
       }),
     );
+    baseGeom.translate(0, 0, -PHYSICAL_BASE_HEIGHT_MM / 2);
     medalGroup.add(new THREE.Mesh(baseGeom, plaBaseMat));
 
     const rimShape = makeShapeFromPoints(outerPts, scaleMm);
@@ -522,7 +550,7 @@ export function buildInteractiveBadgeSceneObject(
         bevelSegments: 2,
       }),
     );
-    rimGeom.translate(0, 0, PHYSICAL_BASE_HEIGHT_MM);
+    rimGeom.translate(0, 0, PHYSICAL_BASE_HEIGHT_MM / 2);
     medalGroup.add(new THREE.Mesh(rimGeom, plaTopMat));
 
     const prims = getEmblemPrimitives(badge.icon);
@@ -537,25 +565,16 @@ export function buildInteractiveBadgeSceneObject(
             bevelSegments: 2,
           }),
         );
-        g.translate(0, 0, PHYSICAL_BASE_HEIGHT_MM);
+        g.translate(0, 0, PHYSICAL_BASE_HEIGHT_MM / 2);
         medalGroup.add(new THREE.Mesh(g, plaTopMat));
       }
     }
 
-    // Center badge thickness on Z=0 and tilt back 8 deg to match the pedestal slot!
-    medalGroup.position.set(0, 2.1, -PHYSICAL_BASE_HEIGHT_MM / 2);
-    medalGroup.rotation.x = -(STAND_TILT_DEG * Math.PI) / 180;
-    badgeAssembly.add(medalGroup);
+    if (showStand) {
+      attachStandToAssembly(badgeAssembly, medalGroup, scaleMm, true, bumpTex, track);
+      badgeAssembly.position.y = -0.05;
+    }
 
-    // Universal Mini Pedestal rotated upright in Three.js view (Y up, Z front)
-    const standGeom = track(buildUniversalStandGeometry());
-    const standMesh = new THREE.Mesh(standGeom, standMat);
-    // Print-bed orientation has Z = up; rotateX(-PI/2) puts Z -> +Y (up) and +Y -> +Z (back)
-    standMesh.rotation.x = -Math.PI / 2;
-    standMesh.position.set(0, -scaleMm * 0.455, 0.3);
-    badgeAssembly.add(standMesh);
-
-    badgeAssembly.position.y = -0.06;
     root.add(badgeAssembly);
     return {
       group: root,
@@ -593,7 +612,6 @@ export function buildInteractiveBadgeSceneObject(
     }),
   );
 
-  // Core metallic body
   const coreShape = makeShapeFromPoints(outerPts, scaleMm);
   const coreGeom = track(
     new THREE.ExtrudeGeometry(coreShape, {
@@ -605,9 +623,8 @@ export function buildInteractiveBadgeSceneObject(
     }),
   );
   coreGeom.translate(0, 0, -1.25);
-  badgeAssembly.add(new THREE.Mesh(coreGeom, rimMat));
+  medalGroup.add(new THREE.Mesh(coreGeom, rimMat));
 
-  // Raised chamfered front rim bezel
   const rimShape = makeShapeFromPoints(outerPts, scaleMm);
   rimShape.holes.push(makeHoleFromPoints(innerPts, scaleMm));
   const rimGeom = track(
@@ -620,15 +637,13 @@ export function buildInteractiveBadgeSceneObject(
     }),
   );
   rimGeom.translate(0, 0, 1.35);
-  badgeAssembly.add(new THREE.Mesh(rimGeom, rimMat));
+  medalGroup.add(new THREE.Mesh(rimGeom, rimMat));
 
-  // Recessed enamel front well
   const wellShape = makeShapeFromPoints(innerPts, scaleMm);
   const wellGeom = track(new THREE.ShapeGeometry(wellShape, 24));
   wellGeom.translate(0, 0, 1.72);
-  badgeAssembly.add(new THREE.Mesh(wellGeom, faceMat));
+  medalGroup.add(new THREE.Mesh(wellGeom, faceMat));
 
-  // Raised 3D extruded emblem
   const prims = getEmblemPrimitives(badge.icon);
   for (const prim of prims) {
     const mat = prim.color
@@ -652,11 +667,10 @@ export function buildInteractiveBadgeSceneObject(
         }),
       );
       g.translate(0, 0, 1.74);
-      badgeAssembly.add(new THREE.Mesh(g, mat));
+      medalGroup.add(new THREE.Mesh(g, mat));
     }
   }
 
-  // Engraved reverse face with normalized UV mapping (0..1 across badge bounds)
   const backShape = makeShapeFromPoints(backPts, scaleMm);
   const backGeom = track(new THREE.ShapeGeometry(backShape, 24));
   const posAttr = backGeom.attributes.position;
@@ -664,7 +678,6 @@ export function buildInteractiveBadgeSceneObject(
   for (let i = 0; i < posAttr.count; i++) {
     const x = posAttr.getX(i);
     const y = posAttr.getY(i);
-    // Flip U horizontally because back face is rotated 180 deg around Y
     uvs[i * 2] = 1 - (x / scaleMm + 0.5);
     uvs[i * 2 + 1] = y / scaleMm + 0.5;
   }
@@ -683,7 +696,12 @@ export function buildInteractiveBadgeSceneObject(
   );
   const backMesh = new THREE.Mesh(backGeom, backMat);
   backMesh.position.z = -1.72;
-  badgeAssembly.add(backMesh);
+  medalGroup.add(backMesh);
+
+  if (showStand) {
+    attachStandToAssembly(badgeAssembly, medalGroup, scaleMm, false, null, track);
+    badgeAssembly.position.y = -0.05;
+  }
 
   root.add(badgeAssembly);
   return {

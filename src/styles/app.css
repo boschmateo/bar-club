@@ -7032,14 +7032,25 @@ h3 {
 }
 
 /* Earned gallery shelf (open architectural display — zero boxy nested cards) */
+.trophies-earned-band,
+.trophies-collection-band {
+  padding: 20px;
+}
+
 .trophies-earned-band {
   background: linear-gradient(180deg, #ffffff 0%, #faf9f5 100%);
+}
+
+.trophies-earned-band .trophies-band-head,
+.trophies-collection-band .trophies-band-head {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-hairline);
 }
 
 .trophies-shelf-row {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
-  gap: 22px 16px;
+  gap: 20px 14px;
   align-items: start;
 }
 
@@ -7227,6 +7238,10 @@ h3 {
 }
 
 /* Account My Trophy Case strip --------------------------------------------- */
+.my-trophies-body {
+  padding: 16px 20px 20px;
+}
+
 .my-trophies-strip {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
@@ -7711,6 +7726,10 @@ h3 {
 }
 
 /* Admin Badge Studio & Print Queue ----------------------------------------- */
+.studio-body {
+  padding: 16px 20px 20px;
+}
+
 .studio-subblock {
   margin-top: 14px;
   padding-top: 14px;
@@ -7850,7 +7869,17 @@ h3 {
   }
 
   .trophies-physical-plinth {
-    padding: 16px 12px;
+    padding: 18px 14px;
+  }
+
+  .trophies-earned-band,
+  .trophies-collection-band {
+    padding: 16px 14px;
+  }
+
+  .my-trophies-body,
+  .studio-body {
+    padding: 14px 16px 16px;
   }
 
   .trophies-plinth-grid {
