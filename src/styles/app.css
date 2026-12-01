@@ -2263,8 +2263,8 @@ h3 {
   border: 1px solid var(--emerald-border);
 }
 
-/* Whole-screen Monday Level-Up Athletic Scoreboard Celebration ------------- */
-@keyframes levelupCurtainIn {
+/* Whole-screen Monday Level-Up Editorial Timing Sheet ---------------------- */
+@keyframes levelupSheetIn {
   from {
     opacity: 0;
   }
@@ -2273,7 +2273,7 @@ h3 {
   }
 }
 
-@keyframes levelupCurtainOut {
+@keyframes levelupSheetOut {
   from {
     opacity: 1;
   }
@@ -2282,29 +2282,7 @@ h3 {
   }
 }
 
-@keyframes levelupCardArrive {
-  0% {
-    opacity: 0;
-    transform: translateY(28px) scale(0.95);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes levelupCardLeave {
-  0% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(12px) scale(0.97);
-  }
-}
-
-@keyframes levelupSweepBar {
+@keyframes levelupRuleSweep {
   from {
     transform: scaleX(0);
   }
@@ -2313,10 +2291,10 @@ h3 {
   }
 }
 
-@keyframes levelupRowIn {
+@keyframes levelupBlockRise {
   from {
     opacity: 0;
-    transform: translateY(14px);
+    transform: translateY(16px);
   }
   to {
     opacity: 1;
@@ -2324,55 +2302,59 @@ h3 {
   }
 }
 
-@keyframes levelupEmblemPulse {
-  0% {
-    transform: scale(0.7);
+@keyframes levelupDeltaReveal {
+  from {
     opacity: 0;
+    transform: translateY(5px);
   }
-  65% {
-    transform: scale(1.06);
+  to {
     opacity: 1;
-  }
-  100% {
-    transform: scale(1);
-    opacity: 1;
+    transform: translateY(0);
   }
 }
 
-@keyframes levelupDeltaPop {
-  0% {
-    opacity: 0;
-    transform: scale(0.72) translateY(4px);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
-}
-
-.levelup-overlay {
+.levelup-sheet {
   position: fixed;
   inset: 0;
   z-index: 260;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
-  background:
-    radial-gradient(
-      circle at 50% 42%,
-      rgba(20, 125, 85, 0.22) 0%,
-      rgba(29, 92, 224, 0.14) 36%,
-      rgba(13, 15, 20, 0.9) 76%
-    ),
-    rgba(13, 15, 20, 0.86);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  animation: levelupCurtainIn 260ms var(--ease-expo) both;
+  overflow-y: auto;
+  padding: max(28px, env(safe-area-inset-top)) 24px max(32px, env(safe-area-inset-bottom));
+  background: var(--bg-page);
+  color: var(--ink-primary);
+  animation: levelupSheetIn 520ms var(--ease-out) both;
 }
 
-.levelup-overlay.is-closing {
-  animation: levelupCurtainOut 180ms var(--ease-out) both;
+.levelup-sheet.is-closing {
+  animation: levelupSheetOut 240ms var(--ease-out) both;
+}
+
+.levelup-top-rule {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  height: 4px;
+  transform-origin: left center;
+  animation: levelupRuleSweep 1150ms var(--ease-expo) 80ms both;
+}
+
+.levelup-top-seg.is-am {
+  background: var(--am-solid);
+}
+
+.levelup-top-seg.is-pm {
+  background: var(--pm-solid);
+}
+
+.levelup-top-seg.is-night {
+  background: var(--night-solid);
 }
 
 .levelup-canvas {
@@ -2382,284 +2364,262 @@ h3 {
   z-index: 0;
 }
 
-.levelup-card {
+.levelup-stage {
   position: relative;
   z-index: 1;
   width: 100%;
-  max-width: 510px;
-  max-height: calc(100dvh - 40px);
+  max-width: 620px;
   display: flex;
   flex-direction: column;
-  background: #14171f;
-  color: #f6f5f0;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 14px;
-  overflow: hidden;
-  box-shadow:
-    0 24px 64px rgba(0, 0, 0, 0.52),
-    0 4px 18px rgba(0, 0, 0, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  animation: levelupCardArrive 460ms var(--ease-expo) both;
+  margin: auto 0;
 }
 
-.levelup-overlay.is-closing .levelup-card {
-  animation: levelupCardLeave 180ms var(--ease-out) both;
+.levelup-chrome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  animation: levelupBlockRise 620ms var(--ease-out) 60ms both;
 }
 
-.levelup-timing-bar {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  height: 4px;
-  transform-origin: left center;
-  animation: levelupSweepBar 560ms var(--ease-expo) 90ms both;
-}
-
-.levelup-timing-seg.is-am {
-  background: #2f6ef5;
-}
-
-.levelup-timing-seg.is-pm {
-  background: #e3572a;
-}
-
-.levelup-timing-seg.is-night {
-  background: #7c5ef6;
+.levelup-week-stamp {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
 }
 
 .levelup-close-btn {
-  position: absolute;
-  top: 14px;
-  right: 14px;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.05);
-  color: #c5cbd6;
-  font-size: 1.35rem;
-  line-height: 1;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
   transition:
     background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out);
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
 }
 
 .levelup-close-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.26);
-  color: #ffffff;
+  background: var(--bg-surface);
+  border-color: var(--border-hairline);
+  color: var(--ink-primary);
 }
 
-.levelup-head {
-  padding: 28px 26px 18px;
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
+.levelup-close-key {
+  font-size: 1.05rem;
+  line-height: 1;
 }
 
-.levelup-emblem {
-  width: 48px;
-  height: 48px;
-  border-radius: 12px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(20, 169, 116, 0.16);
-  border: 1px solid rgba(52, 211, 153, 0.36);
-  color: #34d399;
-  margin-bottom: 4px;
-  animation: levelupEmblemPulse 520ms var(--ease-expo) 120ms both;
+.levelup-intro {
+  padding: 36px 0 28px;
+  animation: levelupBlockRise 700ms var(--ease-expo) 140ms both;
 }
 
 .levelup-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(2rem, 6vw, 2.65rem);
+  font-size: clamp(2.75rem, 7.5vw, 4.1rem);
   font-weight: 800;
-  letter-spacing: -0.015em;
-  line-height: 0.98;
-  text-transform: uppercase;
-  color: #ffffff;
+  letter-spacing: -0.025em;
+  line-height: 0.96;
+  color: var(--ink-primary);
 }
 
 .levelup-sub {
-  margin: 2px 0 0;
-  max-width: 38ch;
-  font-size: 0.9rem;
-  line-height: 1.45;
-  color: #b4bac6;
+  margin: 12px 0 0;
+  max-width: 44ch;
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
 }
 
-.levelup-sub strong {
-  color: #f6f5f0;
-  font-weight: 600;
-}
-
-.levelup-list {
+.levelup-ledger {
   list-style: none;
   margin: 0;
-  padding: 6px 22px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  overflow-y: auto;
+  padding: 0;
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
 }
 
 .levelup-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 11px 14px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  animation: levelupRowIn 420ms var(--ease-expo) var(--row-delay, 120ms) both;
+  gap: 16px;
+  padding: 18px 2px;
+  border-bottom: 1px solid var(--border-hairline);
+  animation: levelupBlockRise 660ms var(--ease-expo) var(--row-delay, 240ms) both;
+}
+
+.levelup-row:last-child {
+  border-bottom: none;
 }
 
 .levelup-ex {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
-.levelup-ex-icon {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #e2e6ee;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.levelup-ex-glyph {
+  color: var(--ink-secondary);
   flex-shrink: 0;
 }
 
 .levelup-ex-name {
+  font-size: 1.08rem;
   font-weight: 700;
-  font-size: 0.95rem;
-  color: #f6f5f0;
+  color: var(--ink-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.levelup-numbers {
+.levelup-readout {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   flex-shrink: 0;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
 .levelup-prev {
-  font-size: 0.84rem;
-  font-weight: 600;
-  color: #8f96a4;
-  text-decoration: line-through;
-  text-decoration-color: rgba(143, 150, 164, 0.55);
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--ink-muted);
 }
 
 .levelup-arrow {
-  color: #6b7384;
+  color: var(--border-strong);
   display: inline-flex;
   align-items: center;
 }
 
-/* Split-flap vertical odometer drum */
+/* Pixel-locked vertical odometer slot: exact 44px height per numeral prevents any clipping */
 .levelup-drum {
-  display: inline-flex;
-  height: 1.7em;
+  display: inline-block;
+  height: 44px;
   overflow: hidden;
-  border-radius: 6px;
-  padding: 0 8px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  font-size: 1.02rem;
-  font-weight: 700;
-  line-height: 1.7em;
-}
-
-.levelup-card.is-rolled .levelup-drum {
-  background: rgba(20, 169, 116, 0.16);
-  border-color: rgba(52, 211, 153, 0.42);
-  transition:
-    background 280ms var(--ease-out),
-    border-color 280ms var(--ease-out);
+  vertical-align: middle;
 }
 
 .levelup-drum-track {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  transform: translateY(0%);
-  transition: transform 520ms var(--ease-expo) var(--roll-delay, 0ms);
+  display: block;
+  transform: translateY(0);
+  transition: transform 1050ms var(--ease-expo) var(--roll-delay, 0ms);
 }
 
-.levelup-card.is-rolled .levelup-drum-track {
-  transform: translateY(-50%);
+.levelup-sheet.is-rolled .levelup-drum-track {
+  transform: translateY(-44px);
 }
 
 .levelup-drum-val {
-  display: block;
-  height: 1.7em;
-  line-height: 1.7em;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 44px;
+  line-height: 1;
+  font-family: var(--font-display);
+  font-size: 2.25rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
   white-space: nowrap;
 }
 
 .levelup-drum-val.is-old {
-  color: #9ba2b0;
+  color: var(--ink-muted);
 }
 
 .levelup-drum-val.is-new {
-  color: #ffffff;
+  color: var(--ink-primary);
 }
 
 .levelup-delta {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 34px;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: rgba(20, 169, 116, 0.22);
-  border: 1px solid rgba(52, 211, 153, 0.4);
-  color: #5eead4;
-  font-size: 0.74rem;
+  min-width: 44px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald-border);
+  color: var(--emerald-ink);
+  font-size: 0.8rem;
   font-weight: 700;
   opacity: 0;
 }
 
-.levelup-card.is-rolled .levelup-delta {
-  animation: levelupDeltaPop 340ms var(--ease-expo) var(--delta-delay, 220ms) both;
+.levelup-sheet.is-rolled .levelup-delta {
+  animation: levelupDeltaReveal 560ms var(--ease-out) var(--delta-delay, 680ms) both;
 }
 
-.levelup-actions {
-  padding: 14px 22px 22px;
+.levelup-footer {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.02);
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 26px;
+  flex-wrap: wrap;
+  animation: levelupBlockRise 660ms var(--ease-out) 420ms both;
+}
+
+.levelup-alt-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.levelup-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 2px;
+  border: none;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 0.86rem;
+  font-weight: 600;
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.levelup-text-btn:hover:not(:disabled) {
+  border-bottom-color: var(--ink-primary);
+}
+
+.levelup-text-btn.is-muted {
+  color: var(--ink-secondary);
+}
+
+.levelup-text-btn.is-muted:hover:not(:disabled) {
+  color: var(--ink-primary);
+  border-bottom-color: var(--border-strong);
 }
 
 .levelup-primary-btn {
-  width: 100%;
   min-height: 46px;
-  padding: 11px 18px;
-  border-radius: 9px;
-  border: 1px solid #22b57d;
-  background: #147d55;
+  padding: 11px 22px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--ink-primary);
+  background: var(--ink-primary);
   color: #ffffff;
-  font-size: 0.95rem;
+  font-size: 0.94rem;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -2671,62 +2631,20 @@ h3 {
 }
 
 .levelup-primary-btn:hover:not(:disabled) {
-  background: #199466;
+  background: #2c2f36;
 }
 
 .levelup-primary-btn:active:not(:disabled) {
   transform: scale(0.985);
 }
 
-.levelup-secondary-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.levelup-link-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 6px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: #b4bac6;
-  font-size: 0.8rem;
-  font-weight: 600;
-  transition:
-    color var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) var(--ease-out);
-}
-
-.levelup-link-btn:hover:not(:disabled) {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.07);
-}
-
-.levelup-link-btn.is-stepback {
-  color: #fbbf24;
-}
-
-.levelup-link-btn.is-stepback:hover:not(:disabled) {
-  color: #fde68a;
-  background: rgba(245, 158, 11, 0.12);
-}
-
-.levelup-sep {
-  color: rgba(255, 255, 255, 0.24);
-  user-select: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .levelup-overlay,
-  .levelup-card,
-  .levelup-timing-bar,
-  .levelup-emblem,
+  .levelup-sheet,
+  .levelup-top-rule,
+  .levelup-chrome,
+  .levelup-intro,
   .levelup-row,
+  .levelup-footer,
   .levelup-delta {
     animation: none !important;
     opacity: 1 !important;
@@ -6725,30 +6643,53 @@ h3 {
     width: 100%;
   }
 
-  .levelup-head {
-    padding: 24px 18px 14px;
+  .levelup-sheet {
+    padding: max(20px, env(safe-area-inset-top)) 18px max(24px, env(safe-area-inset-bottom));
   }
 
-  .levelup-list {
-    padding: 4px 14px 12px;
+  .levelup-intro {
+    padding: 24px 0 20px;
   }
 
   .levelup-row {
-    padding: 10px 11px;
+    padding: 15px 0;
+    gap: 10px;
+  }
+
+  .levelup-ex-name {
+    font-size: 0.98rem;
+  }
+
+  .levelup-readout {
     gap: 8px;
   }
 
-  .levelup-actions {
-    padding: 12px 14px 18px;
+  .levelup-drum {
+    height: 36px;
   }
 
-  .levelup-secondary-row {
-    flex-direction: column;
-    gap: 4px;
+  .levelup-sheet.is-rolled .levelup-drum-track {
+    transform: translateY(-36px);
   }
 
-  .levelup-sep {
-    display: none;
+  .levelup-drum-val {
+    height: 36px;
+    font-size: 1.85rem;
+  }
+
+  .levelup-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 14px;
+    padding-top: 20px;
+  }
+
+  .levelup-primary-btn {
+    width: 100%;
+  }
+
+  .levelup-alt-actions {
+    justify-content: space-between;
   }
 
   .baseline-pace-bar {
