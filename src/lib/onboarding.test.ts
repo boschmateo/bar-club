@@ -9,10 +9,12 @@ import {
   getBaselineStepDelta,
   getPreferredPeriodForHour,
   hasGuestDismissedOnboarding,
+  hasSeenLevelUpCelebration,
   hasStepOneErrors,
   hasUserLoggedAnyExercise,
   isWelcomeBannerPending,
   markGuestDismissedOnboarding,
+  markLevelUpCelebrationSeen,
   markWelcomeBannerPending,
   validateStepOne,
 } from './onboarding';
@@ -245,6 +247,13 @@ describe('post-signup welcome banner state & log detection', () => {
     expect(hasGuestDismissedOnboarding(store)).toBe(false);
     markGuestDismissedOnboarding(store);
     expect(hasGuestDismissedOnboarding(store)).toBe(true);
+
+    // Weekly level-up celebration seen state is scoped per (userId, weekMondayKey)
+    expect(hasSeenLevelUpCelebration('u1', '2026-11-30', store)).toBe(false);
+    markLevelUpCelebrationSeen('u1', '2026-11-30', store);
+    expect(hasSeenLevelUpCelebration('u1', '2026-11-30', store)).toBe(true);
+    expect(hasSeenLevelUpCelebration('u1', '2026-12-07', store)).toBe(false);
+    expect(hasSeenLevelUpCelebration('u2', '2026-11-30', store)).toBe(false);
   });
 
   it('detects when a member has logged their first exercise in any slot', () => {

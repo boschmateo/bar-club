@@ -14,6 +14,7 @@ import {
   DEFAULT_CLUB_TIMEZONE,
   evaluateDayWindows,
   formatSlotLockReason,
+  getStartOfWeekKey,
   isSlotEditableNow,
   parseDateKey,
   resolveSessionWindows,
@@ -45,6 +46,7 @@ import {
   getSlotStatus,
   getUserExerciseTarget,
   getVisibleExercisesForUser,
+  getWeeklyLevelUpItems,
   isSessionComplete,
   selectExercisesToCompleteSlot,
   sortLeaderboard,
@@ -52,9 +54,11 @@ import {
 import {
   dismissWelcomeBanner,
   hasGuestDismissedOnboarding,
+  hasSeenLevelUpCelebration,
   hasUserLoggedAnyExercise,
   isWelcomeBannerPending,
   markGuestDismissedOnboarding,
+  markLevelUpCelebrationSeen,
   markWelcomeBannerPending,
 } from './lib/onboarding';
 import {
@@ -75,6 +79,7 @@ import { SideRail } from './components/SideRail';
 import { WallMatrix } from './components/WallMatrix';
 import { LeaderboardView } from './components/LeaderboardView';
 import { AccountSettingsView } from './components/AccountSettingsView';
+import { WeeklyLevelUpCelebration } from './components/WeeklyLevelUpCelebration';
 
 function sessionLogToChecks(sessionLog: SessionLog): Record<string, boolean> {
   const checks: Record<string, boolean> = {};
@@ -127,6 +132,8 @@ export function App() {
     hasGuestDismissedOnboarding(),
   );
   const [welcomeVisible, setWelcomeVisible] = useState(false);
+  const [levelUpDismissedKey, setLevelUpDismissedKey] = useState<string | null>(null);
+  const [replayingLevelUp, setReplayingLevelUp] = useState(false);
   const [timerStartSignal, setTimerStartSignal] = useState(0);
   const [toast, setToast] = useState<{
     id: number;
@@ -750,6 +757,20 @@ export function App() {
     }, 80);
   }, [state?.currentUser, handleOpenAuth]);
 
+  const handleOpenTargetsSettings = useCallback(() => {
+    triggerHaptic('tap');
+    if (!state?.currentUser) {
+      handleOpenAuth('login');
+      return;
+    }
+    setActiveView('account');
+    window.setTimeout(() => {
+      document
+        .getElementById('my-targets')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+  }, [state?.currentUser, handleOpenAuth]);
+
   const handleDismissWelcome = useCallback(() => {
     if (state?.currentUser) {
       dismissWelcomeBanner(state.currentUser.id);
@@ -965,6 +986,28 @@ export function App() {
     ? getDayLog(state.logs, currentUser.id, selectedDate)
     : createEmptyDayLog();
 
+  const currentWeekMon = getStartOfWeekKey(todayKey);
+  const weeklyLevelUpItems = currentUser
+    ? getWeeklyLevelUpItems(currentUser, state.exercises, todayKey)
+    : [];
+  const levelUpKey = currentUser ? `${currentUser.id}:${currentWeekMon}` : null;
+  const showLevelUpCelebration = Boolean(
+    currentUser &&
+      !welcomeVisible &&
+      weeklyLevelUpItems.length > 0 &&
+      (replayingLevelUp ||
+        (levelUpDismissedKey !== levelUpKey &&
+          !hasSeenLevelUpCelebration(currentUser.id, currentWeekMon))),
+  );
+
+  const dismissLevelUpCelebration = () => {
+    if (currentUser) {
+      markLevelUpCelebrationSeen(currentUser.id, currentWeekMon);
+      setLevelUpDismissedKey(`${currentUser.id}:${currentWeekMon}`);
+    }
+    setReplayingLevelUp(false);
+  };
+
   return (
     <div className="app-shell">
       <Header
@@ -1018,7 +1061,7 @@ export function App() {
                   onToggleExercise={handleToggleExercise}
                   onToggleWholeSession={(period) => handleToggleWholeSession(selectedDate, period)}
                   onLogTimedExercise={handleLogTimedExercise}
-                  onUpdateProgression={handleUpdateProgression}
+                  onOpenTargetsSettings={handleOpenTargetsSettings}
                   onOpenAuth={handleOpenAuth}
                 />
 
@@ -1094,6 +1137,9 @@ export function App() {
               onLogout={handleLogout}
               onUpdateProfile={handleUpdateProfile}
               onUpdateProgression={handleUpdateProgression}
+              onReplayLevelUp={
+                weeklyLevelUpItems.length > 0 ? () => setReplayingLevelUp(true) : undefined
+              }
               onUpdateSettings={handleUpdateSettings}
               onCreateExercise={handleCreateExercise}
               onUpdateExercise={handleUpdateExercise}
@@ -1106,6 +1152,23 @@ export function App() {
           )}
         </div>
       </main>
+
+      {showLevelUpCelebration && currentUser && (
+        <WeeklyLevelUpCelebration
+          member={currentUser}
+          weekMondayKey={currentWeekMon}
+          items={weeklyLevelUpItems}
+          onAccept={dismissLevelUpCelebration}
+          onStayAtLastNumbers={async () => {
+            dismissLevelUpCelebration();
+            await handleUpdateProgression({ action: 'hold_last' });
+          }}
+          onEditInSettings={() => {
+            dismissLevelUpCelebration();
+            handleOpenTargetsSettings();
+          }}
+        />
+      )}
 
       {toast && (
         <div

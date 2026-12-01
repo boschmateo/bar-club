@@ -10,6 +10,7 @@ import {
   getSlotStatus,
   getUserExerciseTarget,
   getVisibleExercisesForUser,
+  getWeeklyLevelUpItems,
   resolveHoldLastTarget,
   selectExercisesToCompleteSlot,
   sortLeaderboard,
@@ -327,6 +328,21 @@ describe('personalized baselines, earned weekly progression & volume math', () =
     expect(lateWeekShort.qualifyingDays).toBe(1);
     expect(lateWeekShort.unlocked).toBe(false);
     expect(lateWeekShort.canStillUnlockThisWeek).toBe(false);
+
+    // Weekly level-up items include only active, non-held exercises that leveled up this week
+    const levelUpItems = getWeeklyLevelUpItems(member, defaultExercises, '2026-12-16');
+    expect(levelUpItems.map((i) => ({
+      id: i.exercise.id,
+      prev: i.previousTarget,
+      next: i.newTarget,
+      delta: i.delta,
+    }))).toEqual([
+      { id: 'pull_ups', prev: 6, next: 7, delta: 1 },
+      { id: 'dead_hang', prev: 65, next: 70, delta: 5 },
+    ]);
+
+    // Next week (Dec 21) returns empty list since lastLeveledUpWeek is still Dec 14
+    expect(getWeeklyLevelUpItems(member, defaultExercises, '2026-12-21')).toEqual([]);
   });
 
   it('ranks teammates fairly by streak & consistency regardless of different baselines', () => {

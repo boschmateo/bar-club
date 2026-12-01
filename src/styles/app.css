@@ -2238,173 +2238,6 @@ h3 {
   line-height: 1.35;
 }
 
-/* Weekly earned progression status strip (SessionConsole) ------------------ */
-.progression-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 7px 10px;
-  border-radius: var(--radius-md);
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-hairline);
-  font-size: 0.8rem;
-  line-height: 1.35;
-  color: var(--ink-secondary);
-}
-
-.progression-strip.is-unlocked {
-  background: var(--emerald-soft);
-  border-color: var(--emerald-border);
-  color: var(--emerald-ink);
-}
-
-.progression-strip.is-leveled-up {
-  background: var(--am-soft);
-  border-color: var(--am-border);
-  color: var(--am-ink);
-}
-
-.progression-strip.is-holding {
-  background: #fffbeb;
-  border-color: #fde68a;
-  color: #92400e;
-}
-
-.progression-strip.is-flat {
-  background: var(--bg-subtle);
-  border-color: var(--border-hairline);
-  color: var(--ink-secondary);
-}
-
-.progression-strip-main {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1 1 220px;
-  flex-wrap: wrap;
-}
-
-.progression-strip-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-sm);
-  background: rgba(24, 25, 27, 0.06);
-  flex-shrink: 0;
-}
-
-.progression-strip.is-unlocked .progression-strip-icon {
-  background: rgba(20, 125, 85, 0.14);
-}
-
-.progression-strip.is-leveled-up .progression-strip-icon {
-  background: rgba(29, 92, 224, 0.14);
-}
-
-.progression-strip.is-holding .progression-strip-icon {
-  background: rgba(180, 83, 9, 0.14);
-}
-
-.progression-pips {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.progression-pip {
-  width: 11px;
-  height: 6px;
-  border-radius: 999px;
-  background: rgba(24, 25, 27, 0.14);
-  transition: background var(--dur-fast) var(--ease-out);
-}
-
-.progression-pip.is-filled {
-  background: var(--emerald-solid);
-}
-
-.progression-strip.is-leveled-up .progression-pip.is-filled {
-  background: var(--am-solid);
-}
-
-.progression-strip-copy {
-  min-width: 0;
-}
-
-.progression-strip-copy strong {
-  font-weight: 700;
-  color: inherit;
-}
-
-.progression-partial-hold {
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: #92400e;
-}
-
-.progression-strip-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.progression-action-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--bg-surface);
-  color: var(--ink-primary);
-  font-size: 0.74rem;
-  font-weight: 700;
-  white-space: nowrap;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
-}
-
-.progression-action-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-  border-color: var(--ink-primary);
-}
-
-.progression-action-btn.is-stepback {
-  border-color: #f59e0b;
-  color: #92400e;
-  background: #ffffff;
-}
-
-.progression-action-btn.is-stepback:hover:not(:disabled) {
-  background: #fffbeb;
-}
-
-.progression-action-btn.is-resume {
-  border-color: var(--emerald-border);
-  background: var(--emerald-solid);
-  color: #ffffff;
-}
-
-.progression-action-btn.is-resume:hover:not(:disabled) {
-  background: var(--emerald-solid-hover);
-  border-color: var(--emerald-solid-hover);
-}
-
-.progression-action-btn:disabled {
-  opacity: 0.6;
-  cursor: wait;
-}
-
 .exercise-prog-tag {
   display: inline-flex;
   align-items: center;
@@ -2428,6 +2261,481 @@ h3 {
   background: var(--emerald-soft);
   color: var(--emerald-ink);
   border: 1px solid var(--emerald-border);
+}
+
+/* Whole-screen Monday Level-Up Athletic Scoreboard Celebration ------------- */
+@keyframes levelupCurtainIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes levelupCurtainOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes levelupCardArrive {
+  0% {
+    opacity: 0;
+    transform: translateY(28px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes levelupCardLeave {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+}
+
+@keyframes levelupSweepBar {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes levelupRowIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes levelupEmblemPulse {
+  0% {
+    transform: scale(0.7);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes levelupDeltaPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.72) translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.levelup-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+  background:
+    radial-gradient(
+      circle at 50% 42%,
+      rgba(20, 125, 85, 0.22) 0%,
+      rgba(29, 92, 224, 0.14) 36%,
+      rgba(13, 15, 20, 0.9) 76%
+    ),
+    rgba(13, 15, 20, 0.86);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: levelupCurtainIn 260ms var(--ease-expo) both;
+}
+
+.levelup-overlay.is-closing {
+  animation: levelupCurtainOut 180ms var(--ease-out) both;
+}
+
+.levelup-canvas {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.levelup-card {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 510px;
+  max-height: calc(100dvh - 40px);
+  display: flex;
+  flex-direction: column;
+  background: #14171f;
+  color: #f6f5f0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.52),
+    0 4px 18px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  animation: levelupCardArrive 460ms var(--ease-expo) both;
+}
+
+.levelup-overlay.is-closing .levelup-card {
+  animation: levelupCardLeave 180ms var(--ease-out) both;
+}
+
+.levelup-timing-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  height: 4px;
+  transform-origin: left center;
+  animation: levelupSweepBar 560ms var(--ease-expo) 90ms both;
+}
+
+.levelup-timing-seg.is-am {
+  background: #2f6ef5;
+}
+
+.levelup-timing-seg.is-pm {
+  background: #e3572a;
+}
+
+.levelup-timing-seg.is-night {
+  background: #7c5ef6;
+}
+
+.levelup-close-btn {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #c5cbd6;
+  font-size: 1.35rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.levelup-close-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+}
+
+.levelup-head {
+  padding: 28px 26px 18px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.levelup-emblem {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(20, 169, 116, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  color: #34d399;
+  margin-bottom: 4px;
+  animation: levelupEmblemPulse 520ms var(--ease-expo) 120ms both;
+}
+
+.levelup-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 6vw, 2.65rem);
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 0.98;
+  text-transform: uppercase;
+  color: #ffffff;
+}
+
+.levelup-sub {
+  margin: 2px 0 0;
+  max-width: 38ch;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: #b4bac6;
+}
+
+.levelup-sub strong {
+  color: #f6f5f0;
+  font-weight: 600;
+}
+
+.levelup-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px 22px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.levelup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  animation: levelupRowIn 420ms var(--ease-expo) var(--row-delay, 120ms) both;
+}
+
+.levelup-ex {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.levelup-ex-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #e2e6ee;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.levelup-ex-name {
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: #f6f5f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.levelup-numbers {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.levelup-prev {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #8f96a4;
+  text-decoration: line-through;
+  text-decoration-color: rgba(143, 150, 164, 0.55);
+}
+
+.levelup-arrow {
+  color: #6b7384;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Split-flap vertical odometer drum */
+.levelup-drum {
+  display: inline-flex;
+  height: 1.7em;
+  overflow: hidden;
+  border-radius: 6px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 1.02rem;
+  font-weight: 700;
+  line-height: 1.7em;
+}
+
+.levelup-card.is-rolled .levelup-drum {
+  background: rgba(20, 169, 116, 0.16);
+  border-color: rgba(52, 211, 153, 0.42);
+  transition:
+    background 280ms var(--ease-out),
+    border-color 280ms var(--ease-out);
+}
+
+.levelup-drum-track {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translateY(0%);
+  transition: transform 520ms var(--ease-expo) var(--roll-delay, 0ms);
+}
+
+.levelup-card.is-rolled .levelup-drum-track {
+  transform: translateY(-50%);
+}
+
+.levelup-drum-val {
+  display: block;
+  height: 1.7em;
+  line-height: 1.7em;
+  white-space: nowrap;
+}
+
+.levelup-drum-val.is-old {
+  color: #9ba2b0;
+}
+
+.levelup-drum-val.is-new {
+  color: #ffffff;
+}
+
+.levelup-delta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(20, 169, 116, 0.22);
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  color: #5eead4;
+  font-size: 0.74rem;
+  font-weight: 700;
+  opacity: 0;
+}
+
+.levelup-card.is-rolled .levelup-delta {
+  animation: levelupDeltaPop 340ms var(--ease-expo) var(--delta-delay, 220ms) both;
+}
+
+.levelup-actions {
+  padding: 14px 22px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.levelup-primary-btn {
+  width: 100%;
+  min-height: 46px;
+  padding: 11px 18px;
+  border-radius: 9px;
+  border: 1px solid #22b57d;
+  background: #147d55;
+  color: #ffffff;
+  font-size: 0.95rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    transform var(--dur-tap) var(--ease-out);
+}
+
+.levelup-primary-btn:hover:not(:disabled) {
+  background: #199466;
+}
+
+.levelup-primary-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.levelup-secondary-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.levelup-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #b4bac6;
+  font-size: 0.8rem;
+  font-weight: 600;
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out);
+}
+
+.levelup-link-btn:hover:not(:disabled) {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.levelup-link-btn.is-stepback {
+  color: #fbbf24;
+}
+
+.levelup-link-btn.is-stepback:hover:not(:disabled) {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.levelup-sep {
+  color: rgba(255, 255, 255, 0.24);
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .levelup-overlay,
+  .levelup-card,
+  .levelup-timing-bar,
+  .levelup-emblem,
+  .levelup-row,
+  .levelup-delta {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .levelup-drum-track {
+    transition: none !important;
+  }
 }
 
 .console-lock-note {
@@ -6417,20 +6725,30 @@ h3 {
     width: 100%;
   }
 
-  .progression-strip {
-    flex-direction: column;
-    align-items: stretch;
+  .levelup-head {
+    padding: 24px 18px 14px;
+  }
+
+  .levelup-list {
+    padding: 4px 14px 12px;
+  }
+
+  .levelup-row {
+    padding: 10px 11px;
     gap: 8px;
   }
 
-  .progression-strip-actions {
-    width: 100%;
+  .levelup-actions {
+    padding: 12px 14px 18px;
   }
 
-  .progression-action-btn {
-    flex: 1;
-    justify-content: center;
-    min-height: 36px;
+  .levelup-secondary-row {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .levelup-sep {
+    display: none;
   }
 
   .baseline-pace-bar {

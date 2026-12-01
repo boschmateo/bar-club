@@ -76,6 +76,14 @@ export interface ExerciseStepBackPreview {
   willStepBack: boolean;
 }
 
+export interface WeeklyLevelUpItem {
+  exercise: ExerciseDefinition;
+  previousTarget: number;
+  newTarget: number;
+  delta: number;
+  level: number;
+}
+
 export interface WeeklyProgressionStatus {
   weekMondayKey: string;
   weekSundayKey: string;

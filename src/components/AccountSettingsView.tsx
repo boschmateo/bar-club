@@ -72,6 +72,7 @@ interface AccountSettingsViewProps {
     action: ProgressionAction;
     exerciseId?: string;
   }) => Promise<void>;
+  onReplayLevelUp?: () => void;
   onUpdateSettings: (patch: Partial<ClubSettings> & { clubName?: string }) => Promise<void>;
   onCreateExercise: (input: {
     name: string;
@@ -162,6 +163,7 @@ export function AccountSettingsView({
   onLogout,
   onUpdateProfile,
   onUpdateProgression,
+  onReplayLevelUp,
   onUpdateSettings,
   onCreateExercise,
   onUpdateExercise,
@@ -789,7 +791,7 @@ export function AccountSettingsView({
             </label>
           </div>
 
-          <div className="baseline-box">
+          <div id="my-targets" className="baseline-box">
             <div className="baseline-box-head">
               <span className="baseline-box-title">
                 My Targets &amp; Weekly Progression
@@ -834,6 +836,16 @@ export function AccountSettingsView({
                   </div>
                 </div>
                 <div className="baseline-pace-actions">
+                  {weeklyProgression.leveledUpThisWeek && onReplayLevelUp && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={onReplayLevelUp}
+                    >
+                      <TrendUpIcon size={11} />
+                      <span>Replay level-up</span>
+                    </button>
+                  )}
                   {!weeklyProgression.allHolding && (
                     <button
                       type="button"

@@ -14,6 +14,7 @@ import type {
   StreakRule,
   StreakSchedule,
   TeamTotals,
+  WeeklyLevelUpItem,
   WeeklyProgressionStatus,
 } from '../types';
 import { SESSION_PERIODS } from '../types';
@@ -435,6 +436,38 @@ export function computeWeeklyProgressionStatus(
     hasStepBackTarget,
     stepBackPreviews,
   };
+}
+
+/**
+ * Returns the active exercises that earned a Monday level-up in `todayKey`'s week
+ * (excluding held or flat exercises), along with their previous and new targets.
+ */
+export function getWeeklyLevelUpItems(
+  member: Member | null,
+  exercises: ExerciseDefinition[],
+  todayKey: string,
+): WeeklyLevelUpItem[] {
+  if (!member) return [];
+  const activeExercises = getActiveExercises(exercises);
+  const items: WeeklyLevelUpItem[] = [];
+
+  for (const exercise of activeExercises) {
+    if (exercise.weeklyIncrement <= 0) continue;
+    const info = getUserExerciseTarget(member, exercise, todayKey);
+    if (info.isHolding || !info.leveledUpThisWeek) continue;
+    const previousTarget = Math.max(info.baseline, info.target - exercise.weeklyIncrement);
+    const delta = info.target - previousTarget;
+    if (delta <= 0) continue;
+    items.push({
+      exercise,
+      previousTarget,
+      newTarget: info.target,
+      delta,
+      level: info.level,
+    });
+  }
+
+  return items;
 }
 
 export function computeStreaks(

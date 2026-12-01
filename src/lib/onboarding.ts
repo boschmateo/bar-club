@@ -80,6 +80,7 @@ export interface StorageLike {
 
 const GUEST_DISMISSED_KEY = 'spbaroffice:guest-browsing:v1';
 const WELCOME_BANNER_PREFIX = 'spbaroffice:welcome-banner:v1:';
+const LEVELUP_SEEN_PREFIX = 'spbaroffice:levelup-seen:v1:';
 
 export function clampBaseline(value: number): number {
   if (!Number.isFinite(value)) return MIN_BASELINE;
@@ -305,6 +306,34 @@ export function dismissWelcomeBanner(userId: string, storage?: StorageLike | nul
   if (!store || !userId) return;
   try {
     store.setItem(`${WELCOME_BANNER_PREFIX}${userId}`, 'dismissed');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function hasSeenLevelUpCelebration(
+  userId: string,
+  weekMondayKey: string,
+  storage?: StorageLike | null,
+): boolean {
+  const store = resolveStorage(storage);
+  if (!store || !userId || !weekMondayKey) return false;
+  try {
+    return store.getItem(`${LEVELUP_SEEN_PREFIX}${userId}:${weekMondayKey}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markLevelUpCelebrationSeen(
+  userId: string,
+  weekMondayKey: string,
+  storage?: StorageLike | null,
+): void {
+  const store = resolveStorage(storage);
+  if (!store || !userId || !weekMondayKey) return;
+  try {
+    store.setItem(`${LEVELUP_SEEN_PREFIX}${userId}:${weekMondayKey}`, '1');
   } catch {
     // Ignore storage errors
   }
