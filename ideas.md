@@ -34,15 +34,12 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 
 ### Parallelization & Sequencing Guide
 - **Batch A — Safe to run in parallel immediately (minimal file overlap):**
-  - `IDEA-001` (1-day backfill limit)
-  - `IDEA-002` (Persist login across deploys)
   - `IDEA-004` (Teams & departments as pills)
   - `IDEA-005` (Exploration: avatar improvements)
-  - `IDEA-006` (Exploration: local camera AI detection)
   - `IDEA-009` (Research: cheap domains for `spbaroffice`)
+  - `IDEA-010` (Live BeReal-style time blocks — supersedes `IDEA-001`; minor overlap with `IDEA-007` in `SessionConsole` / `AccountSettingsView` if run concurrently)
 - **Batch B — Coordinate / sequence due to shared workout & progression model:**
-  - Land **`IDEA-003`** (admin workout catalog + logos + min-3-of-N completion rule) **before `IDEA-007`** (earned weekly progression + hold/repeat last numbers), as both modify `server/db.ts`, `src/lib/stats.ts`, `server/push.ts`, `SessionConsole.tsx`, and `AccountSettingsView.tsx`.
-  - Land **`IDEA-008`** (unlockable badges) after `IDEA-003` (and ideally `IDEA-007`) so badge rules align with the final session-completion and progression semantics.
+  - `IDEA-003` (done in PR #2) unblocks **`IDEA-007`** (earned weekly progression + hold/repeat last numbers) and **`IDEA-008`** (unlockable badges). Land `IDEA-007` before `IDEA-008` if you want progression-based badges aligned cleanly.
 
 ---
 
@@ -50,15 +47,16 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 
 | ID | Title | Type | Status | Size | Depends On | PR / Output |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| [IDEA-001](#idea-001-restrict-workout-editing-to-1-day-back) | Restrict workout editing to 1 day back | `feature` | `done` | S | — | [PR #1](https://github.com/boschmateo/bar-club/pull/1) |
+| [IDEA-001](#idea-001-restrict-workout-editing-to-1-day-back) | Restrict workout editing to 1 day back | `feature` | `done` | S | — | [PR #1](https://github.com/boschmateo/bar-club/pull/1) _(superseded by `IDEA-010`)_ |
 | [IDEA-002](#idea-002-persist-login-sessions-across-deploys) | Persist login sessions across deploys | `bugfix` | `done` | S–M | — | [PR #1](https://github.com/boschmateo/bar-club/pull/1) |
 | [IDEA-003](#idea-003-admin-workout-catalog-logos-weekly-increases--min-3-to-complete) | Admin workout catalog, logos, weekly increases & min-3 to complete | `feature` | `done` | L | — | [PR #2](https://github.com/boschmateo/bar-club/pull/2) |
 | [IDEA-004](#idea-004-team--department-pills-pick-existing-or-create-new) | Team & department pills (pick existing or create new) | `feature` | `todo` | M | — | _TBD_ |
 | [IDEA-005](#idea-005-how-can-we-improve-avatars) | How can we improve avatars? | `exploration` | `todo` | S | — | _TBD_ |
 | [IDEA-006](#idea-006-local-on-device-camera-ai-rep-detection) | Local on-device camera AI rep detection | `exploration` | `done` | M | — | [Feasibility Report](docs/explorations/local-camera-ai-detection.md) ([PR #3](https://github.com/boschmateo/bar-club/pull/3)) |
-| [IDEA-007](#idea-007-earned-weekly-progression--option-to-hold-previous-numbers) | Earned weekly progression & option to hold previous numbers | `feature` | `todo` | L | `IDEA-003` (recommended) | _TBD_ |
-| [IDEA-008](#idea-008-unlockable--collectible-badges) | Unlockable & collectible badges | `feature` | `todo` | L | `IDEA-003` (recommended) | _TBD_ |
+| [IDEA-007](#idea-007-earned-weekly-progression--option-to-hold-previous-numbers) | Earned weekly progression & option to hold previous numbers | `feature` | `todo` | L | `IDEA-003` (done) | _TBD_ |
+| [IDEA-008](#idea-008-unlockable--collectible-badges) | Unlockable & collectible badges | `feature` | `todo` | L | `IDEA-003` (done) | _TBD_ |
 | [IDEA-009](#idea-009-search-for-cheap-domains-for-spbaroffice) | Search for cheap domains for `spbaroffice` | `research` | `todo` | XS | — | _TBD_ |
+| [IDEA-010](#idea-010-live-bereal-style-daily-time-blocks-lock-past--upcoming-slots) | Live BeReal-style daily time blocks (lock past & upcoming slots) | `feature` | `todo` | M–L | — | _TBD_ |
 
 ---
 
@@ -212,11 +210,11 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 - `server/server.test.ts`, `server/push.test.ts`, `src/lib/stats.test.ts`
 
 #### Acceptance Criteria
-- [ ] Admin can create and edit workouts from the UI: name, unit (reps/seconds), default baseline, weekly increment, and logo/icon.
-- [ ] Every workout displays its chosen logo consistently in the UI.
-- [ ] When >3 workouts are active, completing any 3 (or configured `requiredExercisesPerSession`) marks the AM/PM/Night slot as done, updates streaks/calendar/matrix/leaderboard accordingly, and suppresses push nudges for that slot.
-- [ ] Existing 3 default workouts migrate seamlessly with zero data loss.
-- [ ] `npm test`, `npm run typecheck`, and `npm run build` pass.
+- [x] Admin can create and edit workouts from the UI: name, unit (reps/seconds), default baseline, weekly increment, and logo/icon.
+- [x] Every workout displays its chosen logo consistently in the UI.
+- [x] When >3 workouts are active, completing any 3 (or configured `requiredExercisesPerSession`) marks the AM/PM/Night slot as done, updates streaks/calendar/matrix/leaderboard accordingly, and suppresses push nudges for that slot.
+- [x] Existing 3 default workouts migrate seamlessly with zero data loss.
+- [x] `npm test`, `npm run typecheck`, and `npm run build` pass.
 
 ---
 
@@ -506,3 +504,84 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 - [ ] Highlights the top 2–3 best value picks (cheapest overall vs. cleanest TLD like `.com`/`.club`/`.app`).
 - [ ] Includes the exact Hetzner + Caddy + Web Push cutover steps.
 - [ ] No production code changes made.
+
+---
+
+### IDEA-010: Live BeReal-style daily time blocks (lock past & upcoming slots)
+- **Type:** `feature`
+- **Status:** `todo`
+- **Size:** M–L
+- **Suggested Branch:** `feat/idea-010-live-time-blocks`
+- **Depends On:** None (supersedes `IDEA-001`'s 1-day backfill window)
+- **PR / Output:** _TBD_
+
+#### Original Request
+> [19:20, 1/12/2026] Ru: New idea. I want to instead of being able to change up to yesterday's data this works kind of a bereal. We set three blocks in the day and you must complete each before the time finishes. You can only set the exercises in your current time. Once it passes that's it.
+
+#### Context (Current Codebase)
+- Currently (`IDEA-001` in PR #1), `server/app.ts` (`PUT /api/logs/:dateKey`) and `src/lib/dates.ts` (`MAX_BACKFILL_DAYS = 1`, `isEditableDate`) allow editing **today and yesterday**, and within an editable day users can freely check/uncheck **any** of the three slots (`am`, `pm`, `night`) regardless of current time.
+- `db.replaceUserDayLog()` in `server/db.ts` currently deletes and re-inserts all 3 slots (`am`, `pm`, `night`) for `dateKey` in one write.
+- `club_settings` does not yet define start/end time windows for the 3 daily blocks (`am`, `pm`, `night`), nor a club-wide timezone for evaluating deadlines.
+
+#### Requirements
+1. **Configurable 3 daily time blocks (`server/db.ts`, `server/app.ts`, `AccountSettingsView.tsx`):**
+   - Add time-block configuration to `club_settings` via idempotent, non-destructive SQLite migration:
+     - `am_start`, `am_end` (sensible default e.g. `06:00` – `13:00`)
+     - `pm_start`, `pm_end` (sensible default e.g. `13:00` – `19:00`)
+     - `night_start`, `night_end` (sensible default e.g. `19:00` – `24:00` / `23:59`)
+     - Optional `club_timezone` (default `Europe/Madrid`) or clearly defined timezone rule so deadlines are consistent and tamper-resistant.
+   - Expose these `sessionWindows` in `GET /api/board` (`settings.sessionWindows` + `serverNow` ISO timestamp or offset if helpful to prevent client clock drift) and allow the **Club Admin** to edit all 3 block ranges in `AccountSettingsView` -> Club Rules.
+   - Validate in backend & UI that each block has `start < end`, blocks are strictly ordered without overlap (`amStart < amEnd <= pmStart < pmEnd <= nightStart < nightEnd`), and optional gaps between blocks are supported (e.g. `08:00–12:00`, `13:00–18:00`, `19:00–23:30`).
+2. **Strict slot-level backend enforcement (`server/app.ts`, `server/db.ts`):**
+   - Replace the 1-day backfill window: **only `todayKey` is editable** (yesterday and all earlier dates are permanently read-only; future dates remain rejected).
+   - Within `todayKey`, **only the currently active time block** (`am`, `pm`, or `night` whose `[start, end)` window contains the current time) may be modified:
+     - If no block is currently open (e.g. before AM opens or in a gap between blocks), reject edits with HTTP `400`/`403` and a clear message (e.g., `"Morning AM opens at 06:00."` or `"No workout window is currently open."`).
+     - If a request attempts to modify a **closed past block** or a **not-yet-open upcoming block**, reject with a clear error message (e.g., `"Morning AM closed at 13:00 and can no longer be changed."` / `"Night opens at 19:00."`).
+   - **Preserve closed slots safely:** Either add a slot-scoped method/endpoint (`replaceUserSlotLog(user, dateKey, slot, checks)` / `PUT /api/logs/:dateKey/:slot`) OR validate per-slot diffs in `PUT /api/logs/:dateKey` so modifying the currently open block **never** overwrites or clears already-saved exercises from earlier closed blocks today!
+   - **Anti-spoofing timezone check:** Evaluate block open/closed status using the club's configured timezone (or the user's persisted `reminder_preferences.timezone`, falling back to `Europe/Madrid`) rather than blindly trusting an arbitrary per-request `X-Timezone` header.
+3. **Live "BeReal" countdown & lock UX (`SessionConsole`, `HangTimer`, `WallMatrix`, `MonthlyCalendar`, `App.tsx`):**
+   - **Shared time-window helper (`src/lib/dates.ts`):** Compute per-slot state (`'closed' | 'open' | 'upcoming'`) and remaining milliseconds until the active block closes (or until the next block opens).
+   - **`SessionConsole.tsx`:**
+     - Add a lightweight ticking clock so the countdown updates live and automatically locks/opens blocks at exact window boundaries without requiring a page refresh.
+     - Visually spotlight the **currently active block** with a live countdown pill (e.g. `Live · 2h 14m left`, shifting to urgent accent styling in the final 30 minutes like `14m 22s left`).
+     - Clearly mark **past blocks today** as locked (`Locked ✓` if done, `Missed` / `Closed at 13:00` if incomplete) with lock icon and disabled controls.
+     - Clearly mark **upcoming blocks today** as `Opens at 19:00` (with countdown if next) with disabled controls.
+     - When inspecting any past date (`selectedDate < todayKey`), show read-only history with no backfill CTA.
+     - On mobile, auto-focus the currently active block tab (or next upcoming block if between windows).
+   - **`HangTimer.tsx`:** Lock the stopwatch's target period to the **currently active block** (removing/disabling switching to closed or upcoming periods); disable auto-log when no block is active or when viewing another day.
+   - **`WallMatrix.tsx`:** On the signed-in user's row, **only today's currently open block slice** is clickable; all past dates, closed blocks, and upcoming blocks are disabled with explanatory tooltips (`"Morning AM closed at 13:00"`, `"Night opens at 19:00"`).
+   - **`MonthlyCalendar.tsx`:** Update the day inspector CTA so `"Log now ↑"` only appears when inspecting today while a block is open (otherwise read-only view).
+4. **Web Push Reminders alignment (`server/push.ts`, `RemindersCard.tsx`):**
+   - Mention block closing time in reminder notifications when relevant (e.g., `"Morning AM closes at 13:00 — hit the bar: …"`).
+   - In `RemindersCard.tsx`, display each block's configured time window alongside the user's reminder time (and show a gentle warning if a user sets a reminder time outside that block's open window).
+
+#### Edge Cases & Notes
+- Handle `24:00` / end-of-day cleanly (e.g. `23:59` inclusive or `24:00` = `1440` minutes since midnight) so Night doesn't weirdly lock at `23:59:00` instead of midnight.
+- If a user is mid-session when the clock crosses the deadline (e.g. checking an exercise 10 seconds after `13:00`), backend rejects cleanly and frontend refreshes/locks the card with a clear toast (`"Morning AM window just closed."`) rather than showing stale optimistic state.
+- Make sure `src/App.tsx` also updates `todayKey` if the app stays open past midnight (or re-evaluates on focus/timer tick) so yesterday locks immediately at `00:00`.
+
+#### Likely Files to Touch
+- `server/db.ts` (migration for `club_settings` time blocks + `replaceUserSlotLog` / slot-safe persistence)
+- `server/app.ts` (strict today + active-slot validation, admin settings update for blocks)
+- `server/push.ts` (closing-time reminder copy)
+- `src/types.ts`
+- `src/lib/dates.ts` (slot window evaluation & countdown helpers)
+- `src/lib/api.ts`
+- `src/App.tsx`
+- `src/components/SessionConsole.tsx`
+- `src/components/HangTimer.tsx`
+- `src/components/WallMatrix.tsx`
+- `src/components/MonthlyCalendar.tsx`
+- `src/components/AccountSettingsView.tsx`
+- `src/components/RemindersCard.tsx`
+- `src/styles/app.css`
+- `server/server.test.ts`, `server/push.test.ts`, `src/lib/dates.test.ts` (new or existing tests)
+
+#### Acceptance Criteria
+- [ ] Admin can configure the start and end times of the 3 daily blocks (AM, PM, Night) in Club Rules with validation against overlaps/invalid ranges.
+- [ ] Backend rejects logging/editing any past date (including yesterday), any future date, any already-closed block today, and any upcoming block today — while never wiping previously saved closed blocks when updating the active block.
+- [ ] `SessionConsole` shows a live ticking countdown on the currently active block, automatically transitions at block boundaries, and locks closed/upcoming blocks cleanly.
+- [ ] `WallMatrix` and `HangTimer` only allow logging to today's currently active block.
+- [ ] Existing logs, streaks, and `club_settings` migrate cleanly with zero data loss.
+- [ ] Unit & API tests cover inside-window edits, closed-block rejection, upcoming-block rejection, yesterday rejection, between-block gaps, and midnight (`24:00`) boundaries.
+- [ ] `npm test`, `npm run typecheck`, and `npm run build` pass.
