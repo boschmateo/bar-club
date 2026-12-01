@@ -12,7 +12,13 @@ import {
   parseDateKey,
 } from '../lib/dates';
 import { triggerHaptic } from '../lib/audio';
-import { getActiveExercises, getDayLog, getInitials, getSlotStatus } from '../lib/stats';
+import {
+  getActiveExercises,
+  getDayLog,
+  getEffectiveRequiredCount,
+  getInitials,
+  getSlotStatus,
+} from '../lib/stats';
 import { CheckIcon, FlameIcon } from './Icons';
 
 interface WallMatrixProps {
@@ -41,6 +47,12 @@ export function WallMatrix({
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const activeExercises = getActiveExercises(state.exercises);
+  const requiredPerSession = state.settings.requiredExercisesPerSession;
+  const effectiveRequired = getEffectiveRequiredCount(
+    activeExercises.length,
+    requiredPerSession,
+  );
+  const isSubsetCatalog = activeExercises.length > effectiveRequired;
   const todayParsed = parseDateKey(todayKey);
   const currentYear = todayParsed.getFullYear();
   const currentMonth = todayParsed.getMonth();
@@ -171,9 +183,9 @@ export function WallMatrix({
 
                   {dateKeys.map((dateKey) => {
                     const log = getDayLog(state.logs, item.member.id, dateKey);
-                    const amSt = getSlotStatus(log.am, activeExercises);
-                    const pmSt = getSlotStatus(log.pm, activeExercises);
-                    const ntSt = getSlotStatus(log.night, activeExercises);
+                    const amSt = getSlotStatus(log.am, activeExercises, requiredPerSession);
+                    const pmSt = getSlotStatus(log.pm, activeExercises, requiredPerSession);
+                    const ntSt = getSlotStatus(log.night, activeExercises, requiredPerSession);
                     const statuses = { am: amSt, pm: pmSt, night: ntSt };
                     const full = amSt.done && pmSt.done && ntSt.done;
                     const wknd = isWeekendKey(dateKey);
@@ -188,8 +200,17 @@ export function WallMatrix({
                         <div className={`matrix-tile is-three ${full ? 'is-full' : ''}`}>
                           {SESSION_PERIODS.map((slot) => {
                             const st = statuses[slot];
+                            const summary = st.done
+                              ? st.bonusCount > 0
+                                ? `Complete (${st.completedCount}/${st.requiredCount}, +${st.bonusCount} bonus)`
+                                : `Complete (${st.completedCount}/${st.requiredCount})`
+                              : `${st.completedCount}/${st.requiredCount}`;
                             const suffix = canToggle
-                              ? ' (click to toggle)'
+                              ? st.done
+                                ? ' (click to uncheck)'
+                                : isSubsetCatalog
+                                  ? ` (click to complete ${st.requiredCount})`
+                                  : ' (click to toggle)'
                               : isMe
                                 ? ' (locked — only today and yesterday can be edited)'
                                 : '';
@@ -204,7 +225,7 @@ export function WallMatrix({
                                   triggerHaptic('tap');
                                   onToggleOwnSession(dateKey, slot);
                                 }}
-                                title={`${item.member.name} · ${formatShortDate(dateKey)} ${SLOT_NAMES[slot]}: ${st.done ? 'Complete' : `${st.completedCount}/${st.totalCount}`}${suffix}`}
+                                title={`${item.member.name} · ${formatShortDate(dateKey)} ${SLOT_NAMES[slot]}: ${summary}${suffix}`}
                                 aria-label={`${item.member.name} ${SLOT_NAMES[slot]} session for ${formatShortDate(dateKey)}${isMe && !editable ? ' (locked)' : ''}`}
                               >
                                 {st.done ? (
@@ -257,7 +278,9 @@ export function WallMatrix({
           </span>
         </div>
         <span className="matrix-tip">
-          You can only toggle your own sessions for today and yesterday.
+          {isSubsetCatalog
+            ? `Any ${effectiveRequired} of ${activeExercises.length} workouts completes a slot. You can only toggle your own sessions for today and yesterday.`
+            : 'You can only toggle your own sessions for today and yesterday.'}
         </span>
       </div>
     </section>

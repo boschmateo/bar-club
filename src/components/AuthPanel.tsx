@@ -7,6 +7,7 @@ import {
   formatExerciseTotal,
   formatWeeklyIncrement,
   getActiveExercises,
+  getEffectiveRequiredCount,
   getInitials,
 } from '../lib/stats';
 import {
@@ -320,6 +321,12 @@ export function AuthPanel({
       : settings.streakRule === 'two'
         ? '2+ of 3 sessions'
         : 'any session';
+  const effectiveRequired = getEffectiveRequiredCount(
+    activeExercises.length,
+    settings.requiredExercisesPerSession,
+  );
+  const isSubsetCatalog = activeExercises.length > effectiveRequired;
+  const hasManyExercises = activeExercises.length > 5;
 
   return (
     <section
@@ -417,7 +424,11 @@ export function AuthPanel({
               <h3>3× Daily Check-ins</h3>
             </div>
             <p className="mechanic-desc">
-              Morning AM, Afternoon PM, and Night sessions. {scheduleSummary} ({streakRuleSummary}).
+              Morning AM, Afternoon PM, and Night sessions
+              {isSubsetCatalog
+                ? ` — pick any ${effectiveRequired} of ${activeExercises.length} workouts per set.`
+                : '.'}{' '}
+              {scheduleSummary} ({streakRuleSummary}).
             </p>
           </div>
 
@@ -441,9 +452,10 @@ export function AuthPanel({
               </span>
               <h3>Auto Monday Level-Up</h3>
             </div>
-            <div className="mech-ex-list">
+            <div className={`mech-ex-list ${hasManyExercises ? 'is-compact' : ''}`}>
               {activeExercises.map((ex) => (
                 <span key={ex.id} className="mech-ex-chip">
+                  <ExerciseGlyph kind={ex.icon} size={12} className="exercise-icon" />
                   <span>{ex.name}</span>
                   <span className="mech-ex-inc">
                     {formatWeeklyIncrement(ex.weeklyIncrement, ex.unit)}
@@ -778,13 +790,18 @@ export function AuthPanel({
 
               <div className="baseline-box">
                 <div className="baseline-box-head">
-                  <span className="baseline-box-title">Week 1 Targets (per set)</span>
+                  <span className="baseline-box-title">
+                    Week 1 Targets (per set)
+                    {hasManyExercises ? ` · ${activeExercises.length} workouts` : ''}
+                  </span>
                   <span className="baseline-box-note">
-                    Logged across AM, PM &amp; Night · editable anytime later
+                    {isSubsetCatalog
+                      ? `Pick any ${effectiveRequired} of ${activeExercises.length} per set · editable anytime later`
+                      : 'Logged across AM, PM & Night · editable anytime later'}
                   </span>
                 </div>
 
-                <div className="baseline-stepper-grid">
+                <div className={`baseline-stepper-grid ${hasManyExercises ? 'is-many' : ''}`}>
                   {activeExercises.map((ex) => {
                     const currentVal = baselines[ex.id] ?? ex.defaultBaseline;
                     const delta = getBaselineStepDelta(ex);
@@ -850,11 +867,11 @@ export function AuthPanel({
                   <span className="baseline-box-note">Steps up automatically every Monday</span>
                 </div>
 
-                <div className="progression-table-scroll">
+                <div className={`progression-table-scroll ${hasManyExercises ? 'is-many' : ''}`}>
                   <table className="progression-table">
                     <thead>
                       <tr>
-                        <th scope="col">Exercise</th>
+                        <th scope="col">Workout</th>
                         {progressionPreview.weeks.map((week) => (
                           <th key={week.mondayKey} scope="col" className="num-col">
                             <span className="prog-wk-num">{week.label}</span>
@@ -867,12 +884,19 @@ export function AuthPanel({
                       {progressionPreview.rows.map((row) => (
                         <tr key={row.exercise.id}>
                           <td>
-                            <span className="prog-ex-name">{row.exercise.name}</span>
-                            <span className="prog-ex-step">
-                              {formatWeeklyIncrement(
-                                row.exercise.weeklyIncrement,
-                                row.exercise.unit,
-                              )}
+                            <span className="prog-ex-cell">
+                              <ExerciseGlyph
+                                kind={row.exercise.icon}
+                                size={13}
+                                className="exercise-icon"
+                              />
+                              <span className="prog-ex-name">{row.exercise.name}</span>
+                              <span className="prog-ex-step">
+                                {formatWeeklyIncrement(
+                                  row.exercise.weeklyIncrement,
+                                  row.exercise.unit,
+                                )}
+                              </span>
                             </span>
                           </td>
                           {row.weekTargets.map((val, idx) => (
@@ -890,14 +914,22 @@ export function AuthPanel({
                 </div>
 
                 <div className="progression-daily-summary">
-                  <span className="prog-summary-label">Week 1 daily volume (3 sets):</span>
+                  <span className="prog-summary-label">
+                    {isSubsetCatalog
+                      ? `Per-workout Week 1 volume (if logged 3×/day):`
+                      : 'Week 1 daily volume (3 sets):'}
+                  </span>
                   <span className="prog-summary-values">
                     {progressionPreview.rows
+                      .slice(0, 6)
                       .map(
                         (row) =>
                           `${formatExerciseTotal(row.dailyWeekOneTotal, row.exercise.unit)} ${row.exercise.name}`,
                       )
                       .join(' · ')}
+                    {progressionPreview.rows.length > 6
+                      ? ` +${progressionPreview.rows.length - 6} more`
+                      : ''}
                   </span>
                 </div>
               </div>

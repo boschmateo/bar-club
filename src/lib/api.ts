@@ -113,6 +113,7 @@ export function registerAccount(payload: {
   color: string;
   inviteCode?: string;
   baselines: Record<string, number>;
+  hiddenExerciseIds?: string[];
 }): Promise<AppState> {
   return requestJson<AppState>('/api/auth/register', {
     method: 'POST',
@@ -129,6 +130,7 @@ export function updateProfile(payload: {
   role?: string;
   color?: string;
   baselines?: Record<string, number>;
+  hiddenExerciseIds?: string[];
   currentPassword?: string;
   newPassword?: string;
 }): Promise<AppState> {
@@ -184,6 +186,8 @@ export function updateExercise(
     unit?: ExerciseUnit;
     defaultBaseline?: number;
     weeklyIncrement?: number;
+    icon?: ExerciseIconKind;
+    sortOrder?: number;
     active?: boolean;
   },
 ): Promise<AppState> {

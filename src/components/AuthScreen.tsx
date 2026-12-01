@@ -1,7 +1,12 @@
 import type { ClubSettings, ExerciseDefinition, Member } from '../types';
 import type { AuthMode } from '../lib/routing';
 import { getAuthReturnAction } from '../lib/routing';
-import { formatExerciseAmount, getActiveExercises, getUserExerciseTarget } from '../lib/stats';
+import {
+  formatExerciseAmount,
+  getActiveExercises,
+  getEffectiveRequiredCount,
+  getUserExerciseTarget,
+} from '../lib/stats';
 import { AuthPanel } from './AuthPanel';
 import { ArrowLeftIcon, ArrowRightIcon } from './Icons';
 
@@ -50,6 +55,11 @@ export function AuthScreen({
   const returnAction = getAuthReturnAction({ canBrowseBoard }, cameFromBoard);
 
   const activeExercises = getActiveExercises(exercises);
+  const effectiveRequired = getEffectiveRequiredCount(
+    activeExercises.length,
+    settings.requiredExercisesPerSession,
+  );
+  const isSubsetCatalog = activeExercises.length > effectiveRequired;
   const formulaSummary = activeExercises
     .slice(0, 4)
     .map((ex) => {
@@ -81,8 +91,9 @@ export function AuthScreen({
         <span className="auth-brand-name">{clubName}</span>
         {formulaSummary && (
           <span className="auth-brand-formula">
-            {formulaSummary}
-            {activeExercises.length > 4 ? ` +${activeExercises.length - 4}` : ''} · 3×/day
+            {isSubsetCatalog
+              ? `Pick ${effectiveRequired} of ${activeExercises.length} workouts · 3×/day`
+              : `${formulaSummary}${activeExercises.length > 4 ? ` +${activeExercises.length - 4}` : ''} · 3×/day`}
           </span>
         )}
       </span>

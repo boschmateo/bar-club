@@ -8,7 +8,26 @@ export type StreakRule = 'full' | 'two' | 'any';
 
 export type ExerciseUnit = 'reps' | 'seconds';
 
-export type ExerciseIconKind = 'pullup' | 'hang' | 'pushup' | 'generic';
+export const EXERCISE_ICON_KINDS = [
+  'pullup',
+  'hang',
+  'pushup',
+  'dip',
+  'squat',
+  'plank',
+  'lunge',
+  'burpee',
+  'core',
+  'row',
+  'muscleup',
+  'jumprope',
+  'cardio',
+  'kettlebell',
+  'stretch',
+  'generic',
+] as const;
+
+export type ExerciseIconKind = (typeof EXERCISE_ICON_KINDS)[number];
 
 export type AppView = 'board' | 'matrix' | 'leaderboard' | 'account';
 
@@ -56,11 +75,13 @@ export interface Member {
   isAdmin: boolean;
   joinedAt: string; // YYYY-MM-DD
   targets: Record<string, UserExerciseTarget>;
+  hiddenExerciseIds?: string[];
 }
 
 export interface ClubSettings {
   schedule: StreakSchedule;
   streakRule: StreakRule;
+  requiredExercisesPerSession?: number;
   hasInviteCode?: boolean;
   inviteCode?: string;
 }
@@ -80,7 +101,9 @@ export interface AppState {
 export interface SlotStatus {
   done: boolean;
   completedCount: number;
+  requiredCount: number;
   totalCount: number;
+  bonusCount: number;
 }
 
 export interface MemberStats {

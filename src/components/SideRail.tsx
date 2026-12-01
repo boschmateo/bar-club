@@ -9,7 +9,7 @@ import {
   getSlotStatus,
   isSessionComplete,
 } from '../lib/stats';
-import { CheckIcon, FlameIcon } from './Icons';
+import { CheckIcon, ExerciseGlyph, FlameIcon } from './Icons';
 
 interface SideRailProps {
   state: AppState;
@@ -35,13 +35,14 @@ export function SideRail({
   onOpenLeaderboard,
 }: SideRailProps) {
   const activeExercises = getActiveExercises(state.exercises);
+  const requiredPerSession = state.settings.requiredExercisesPerSession;
   const isToday = selectedDate === todayKey;
 
   const counts: Record<SessionPeriod, number> = { am: 0, pm: 0, night: 0 };
   for (const m of state.members) {
     const day = getDayLog(state.logs, m.id, selectedDate);
     for (const slot of SESSION_PERIODS) {
-      if (isSessionComplete(day[slot], activeExercises)) counts[slot] += 1;
+      if (isSessionComplete(day[slot], activeExercises, requiredPerSession)) counts[slot] += 1;
     }
   }
 
@@ -97,19 +98,21 @@ export function SideRail({
 
                   <span className="rollcall-badges">
                     {SESSION_PERIODS.map((slot) => {
-                      const st = getSlotStatus(day[slot], activeExercises);
+                      const st = getSlotStatus(day[slot], activeExercises, requiredPerSession);
                       return (
                         <span
                           key={slot}
                           className={`slot-pill is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''}`}
-                          title={`${SLOT_SHORT[slot]}: ${st.completedCount}/${st.totalCount}`}
+                          title={`${SLOT_SHORT[slot]}: ${st.completedCount}/${st.requiredCount}${st.bonusCount > 0 ? ` (+${st.bonusCount} bonus)` : ''}`}
                         >
                           {st.done ? <CheckIcon size={10} /> : null}
                           <span>
                             {st.done
-                              ? SLOT_SHORT[slot]
+                              ? st.bonusCount > 0
+                                ? `${SLOT_SHORT[slot]}+${st.bonusCount}`
+                                : SLOT_SHORT[slot]
                               : st.completedCount > 0
-                                ? `${st.completedCount}/${st.totalCount}`
+                                ? `${st.completedCount}/${st.requiredCount}`
                                 : SLOT_SHORT[slot]}
                           </span>
                         </span>
@@ -161,7 +164,7 @@ export function SideRail({
                         <span
                           key={day.dateKey}
                           className="recent-day is-three"
-                          title={`${formatShortDate(day.dateKey)} — AM ${day.slots.am.done ? 'done' : `${day.slots.am.completedCount}/${day.slots.am.totalCount}`}, PM ${day.slots.pm.done ? 'done' : `${day.slots.pm.completedCount}/${day.slots.pm.totalCount}`}, Night ${day.slots.night.done ? 'done' : `${day.slots.night.completedCount}/${day.slots.night.totalCount}`}`}
+                          title={`${formatShortDate(day.dateKey)} — AM ${day.slots.am.done ? `done (${day.slots.am.completedCount}/${day.slots.am.requiredCount})` : `${day.slots.am.completedCount}/${day.slots.am.requiredCount}`}, PM ${day.slots.pm.done ? `done (${day.slots.pm.completedCount}/${day.slots.pm.requiredCount})` : `${day.slots.pm.completedCount}/${day.slots.pm.requiredCount}`}, Night ${day.slots.night.done ? `done (${day.slots.night.completedCount}/${day.slots.night.requiredCount})` : `${day.slots.night.completedCount}/${day.slots.night.requiredCount}`}`}
                         >
                           {SESSION_PERIODS.map((slot) => {
                             const st = day.slots[slot];
@@ -196,7 +199,10 @@ export function SideRail({
                 <span className="ledger-val">
                   {formatExerciseTotal(teamTotals.exerciseTotals[ex.id] ?? 0, ex.unit)}
                 </span>
-                <span className="ledger-lbl">{ex.name}</span>
+                <span className="ledger-lbl">
+                  <ExerciseGlyph kind={ex.icon} size={12} className="exercise-icon" />
+                  <span>{ex.name}</span>
+                </span>
               </div>
             ))}
           </div>

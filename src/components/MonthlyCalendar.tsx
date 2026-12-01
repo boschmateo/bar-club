@@ -50,6 +50,7 @@ export function MonthlyCalendar({
 }: MonthlyCalendarProps) {
   const cells = getMonthCalendarGrid(year, monthIndex);
   const activeExercises = getActiveExercises(state.exercises);
+  const requiredPerSession = state.settings.requiredExercisesPerSession;
   const memberCount = state.members.length;
   const weekdayOnly = state.settings.schedule === 'weekdays';
   const effectiveScope = calendarScope === 'member' && focusedMember ? 'member' : 'office';
@@ -152,9 +153,9 @@ export function MonthlyCalendar({
             if (effectiveScope === 'member' && focusedMember) {
               const log = getDayLog(state.logs, focusedMember.id, cell.dateKey);
               const statuses = {
-                am: getSlotStatus(log.am, activeExercises),
-                pm: getSlotStatus(log.pm, activeExercises),
-                night: getSlotStatus(log.night, activeExercises),
+                am: getSlotStatus(log.am, activeExercises, requiredPerSession),
+                pm: getSlotStatus(log.pm, activeExercises, requiredPerSession),
+                night: getSlotStatus(log.night, activeExercises, requiredPerSession),
               };
               const full = statuses.am.done && statuses.pm.done && statuses.night.done;
 
@@ -177,7 +178,7 @@ export function MonthlyCalendar({
                     triggerHaptic('tap');
                     onSelectDate(cell.dateKey);
                   }}
-                  aria-label={`${formatShortDate(cell.dateKey)}: AM ${statuses.am.done ? 'done' : `${statuses.am.completedCount}/${statuses.am.totalCount}`}, PM ${statuses.pm.done ? 'done' : `${statuses.pm.completedCount}/${statuses.pm.totalCount}`}, Night ${statuses.night.done ? 'done' : `${statuses.night.completedCount}/${statuses.night.totalCount}`}`}
+                  aria-label={`${formatShortDate(cell.dateKey)}: AM ${statuses.am.done ? `done (${statuses.am.completedCount}/${statuses.am.requiredCount})` : `${statuses.am.completedCount}/${statuses.am.requiredCount}`}, PM ${statuses.pm.done ? `done (${statuses.pm.completedCount}/${statuses.pm.requiredCount})` : `${statuses.pm.completedCount}/${statuses.pm.requiredCount}`}, Night ${statuses.night.done ? `done (${statuses.night.completedCount}/${statuses.night.requiredCount})` : `${statuses.night.completedCount}/${statuses.night.requiredCount}`}`}
                 >
                   <div className="cal-cell-top">
                     <span className="cal-day-num">{cell.dayNumber}</span>
@@ -195,7 +196,7 @@ export function MonthlyCalendar({
                         <span
                           key={slot}
                           className={`cal-half is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''}`}
-                          title={`${SLOT_SHORT[slot]}: ${st.completedCount}/${st.totalCount}`}
+                          title={`${SLOT_SHORT[slot]}: ${st.completedCount}/${st.requiredCount}${st.bonusCount > 0 ? ` (+${st.bonusCount} bonus)` : ''}`}
                         >
                           <span className="cal-half-text">
                             {st.done
@@ -216,9 +217,9 @@ export function MonthlyCalendar({
             let fullCount = 0;
             for (const member of state.members) {
               const log = getDayLog(state.logs, member.id, cell.dateKey);
-              const a = isSessionComplete(log.am, activeExercises);
-              const p = isSessionComplete(log.pm, activeExercises);
-              const n = isSessionComplete(log.night, activeExercises);
+              const a = isSessionComplete(log.am, activeExercises, requiredPerSession);
+              const p = isSessionComplete(log.pm, activeExercises, requiredPerSession);
+              const n = isSessionComplete(log.night, activeExercises, requiredPerSession);
               if (a) counts.am += 1;
               if (p) counts.pm += 1;
               if (n) counts.night += 1;
@@ -325,11 +326,12 @@ export function MonthlyCalendar({
                   <span className="inspector-name">{member.name}</span>
                   <span className="inspector-pills">
                     {SESSION_PERIODS.map((slot) => {
-                      const st = getSlotStatus(log[slot], activeExercises);
+                      const st = getSlotStatus(log[slot], activeExercises, requiredPerSession);
                       return (
                         <span
                           key={slot}
                           className={`mini-pill is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''}`}
+                          title={`${SLOT_SHORT[slot]}: ${st.completedCount}/${st.requiredCount}${st.bonusCount > 0 ? ` (+${st.bonusCount} bonus)` : ''}`}
                         >
                           {SLOT_SHORT[slot]}
                         </span>

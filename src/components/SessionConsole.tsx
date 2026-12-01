@@ -19,8 +19,11 @@ import {
   formatExerciseAmount,
   formatWeeklyIncrement,
   getActiveExercises,
+  getEffectiveRequiredCount,
   getSlotStatus,
   getUserExerciseTarget,
+  getVisibleExercisesForUser,
+  selectExercisesToCompleteSlot,
 } from '../lib/stats';
 import { HangTimer } from './HangTimer';
 import {
@@ -39,6 +42,7 @@ interface SessionConsoleProps {
   currentUser: Member | null;
   currentStats: MemberStats | null;
   exercises: ExerciseDefinition[];
+  requiredExercisesPerSession?: number;
   selectedDate: string;
   todayKey: string;
   dayLog: DayLog;
@@ -63,6 +67,7 @@ export function SessionConsole({
   currentUser,
   currentStats,
   exercises,
+  requiredExercisesPerSession,
   selectedDate,
   todayKey,
   dayLog,
@@ -74,7 +79,19 @@ export function SessionConsole({
   onOpenAuth,
 }: SessionConsoleProps) {
   const activeExercises = getActiveExercises(exercises);
-  const timedExercises = activeExercises.filter((e) => e.unit === 'seconds');
+  const effectiveRequired = getEffectiveRequiredCount(
+    activeExercises.length,
+    requiredExercisesPerSession,
+  );
+  const visibleExercises = getVisibleExercisesForUser(
+    activeExercises,
+    currentUser?.hiddenExerciseIds,
+    requiredExercisesPerSession,
+  );
+  const visibleIdSet = new Set(visibleExercises.map((e) => e.id));
+  const hiddenCount = Math.max(0, activeExercises.length - visibleExercises.length);
+  const isSubsetVisible = visibleExercises.length > effectiveRequired;
+  const timedExercises = visibleExercises.filter((e) => e.unit === 'seconds');
 
   const isToday = selectedDate === todayKey;
   const isFuture = selectedDate > todayKey;
@@ -89,9 +106,9 @@ export function SessionConsole({
       : undefined;
 
   const slotStatuses = {
-    am: getSlotStatus(dayLog.am, activeExercises),
-    pm: getSlotStatus(dayLog.pm, activeExercises),
-    night: getSlotStatus(dayLog.night, activeExercises),
+    am: getSlotStatus(dayLog.am, activeExercises, requiredExercisesPerSession),
+    pm: getSlotStatus(dayLog.pm, activeExercises, requiredExercisesPerSession),
+    night: getSlotStatus(dayLog.night, activeExercises, requiredExercisesPerSession),
   };
   const completedSlotsCount =
     (slotStatuses.am.done ? 1 : 0) +
@@ -120,10 +137,10 @@ export function SessionConsole({
     }
   }, [currentUser?.id, selectedDate, defaultTimerPeriod]);
 
-  // User's week number based on first active exercise
+  // User's week number based on first visible exercise
   const sampleWeek =
-    currentUser && activeExercises[0]
-      ? getUserExerciseTarget(currentUser, activeExercises[0], selectedDate).weekNumber
+    currentUser && visibleExercises[0]
+      ? getUserExerciseTarget(currentUser, visibleExercises[0], selectedDate).weekNumber
       : 1;
 
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -156,6 +173,34 @@ export function SessionConsole({
     const session = dayLog[period];
     const status = slotStatuses[period];
     const isMobileActive = mobilePeriod === period;
+    const remainingToDone = Math.max(0, status.requiredCount - status.completedCount);
+    const nextToCheck = selectExercisesToCompleteSlot(
+      session,
+      activeExercises,
+      requiredExercisesPerSession,
+      visibleExercises,
+    );
+    const slotExercises = activeExercises.filter(
+      (ex) => visibleIdSet.has(ex.id) || Boolean(session.exercises[ex.id]?.completed),
+    );
+    const masterLabel = !currentUser
+      ? 'Join'
+      : status.done
+        ? `${short} Done`
+        : isSubsetVisible
+          ? status.completedCount === 0
+            ? `Complete ${status.requiredCount}`
+            : `Finish +${remainingToDone}`
+          : status.completedCount > 0 && remainingToDone < status.requiredCount
+            ? `Finish +${remainingToDone}`
+            : `All ${short}`;
+    const masterTitle = !currentUser
+      ? 'Create an account to log sessions'
+      : status.done
+        ? `Uncheck ${title} (${status.completedCount} logged)`
+        : isSubsetVisible && nextToCheck.length > 0
+          ? `Check ${nextToCheck.map((e) => e.name).join(', ')} to finish ${title} (${status.requiredCount}/${status.requiredCount})`
+          : `Mark ${title} workouts done`;
 
     return (
       <div
@@ -168,8 +213,18 @@ export function SessionConsole({
               <Icon size={14} />
               <span>{title}</span>
             </span>
-            <span className="session-count">
-              {status.completedCount}/{status.totalCount}
+            <span
+              className={`session-count ${status.done ? 'is-done' : ''} ${status.bonusCount > 0 ? 'is-bonus' : ''}`}
+              title={
+                isSubsetVisible || hiddenCount > 0
+                  ? `${status.completedCount} of ${status.requiredCount} required workouts (${visibleExercises.length} shown of ${status.totalCount})`
+                  : `${status.completedCount} of ${status.requiredCount} workouts`
+              }
+            >
+              {status.completedCount}/{status.requiredCount}
+              {status.bonusCount > 0 && (
+                <span className="session-bonus-pill">+{status.bonusCount}</span>
+              )}
             </span>
           </div>
 
@@ -178,7 +233,7 @@ export function SessionConsole({
             className={`session-master-btn is-${period} ${status.done ? 'is-checked' : ''} ${isLockedPast ? 'is-locked' : ''}`}
             onClick={() => (currentUser ? onToggleWholeSession(period) : onOpenAuth('register'))}
             disabled={!dateEditable}
-            title={lockTooltip}
+            title={lockTooltip ?? masterTitle}
           >
             {isLockedPast ? <LockIcon size={12} /> : <CheckIcon size={13} />}
             <span>
@@ -186,19 +241,16 @@ export function SessionConsole({
                 ? status.done
                   ? `${short} Done`
                   : 'Locked'
-                : !currentUser
-                  ? 'Join'
-                  : status.done
-                    ? `${short} Done`
-                    : `All ${short}`}
+                : masterLabel}
             </span>
           </button>
         </div>
 
         <div className="exercise-list" role="group" aria-label={`${title} exercises`}>
-          {activeExercises.map((ex) => {
+          {slotExercises.map((ex) => {
             const entry = session.exercises[ex.id];
             const checked = Boolean(entry?.completed);
+            const isHiddenExercise = !visibleIdSet.has(ex.id);
             const { target } = getUserExerciseTarget(currentUser, ex, selectedDate);
             const shownTarget = checked && entry?.target ? entry.target : target;
 
@@ -206,7 +258,7 @@ export function SessionConsole({
               <button
                 key={ex.id}
                 type="button"
-                className={`exercise-row ${checked ? 'is-checked' : ''}`}
+                className={`exercise-row ${checked ? 'is-checked' : ''} ${isHiddenExercise ? 'is-hidden-logged' : ''}`}
                 onClick={() =>
                   currentUser ? onToggleExercise(period, ex.id) : onOpenAuth('register')
                 }
@@ -222,7 +274,17 @@ export function SessionConsole({
                   <strong>{formatExerciseAmount(shownTarget, ex.unit)}</strong> {ex.name}
                 </span>
                 <span className="exercise-state">
-                  {!currentUser ? (checked ? 'Done' : dateEditable ? 'Join to log' : '') : checked ? 'Done' : ''}
+                  {!currentUser
+                    ? checked
+                      ? 'Done'
+                      : dateEditable
+                        ? 'Join to log'
+                        : ''
+                    : checked
+                      ? isHiddenExercise
+                        ? 'Done · Hidden'
+                        : 'Done'
+                      : ''}
                 </span>
               </button>
             );
@@ -232,10 +294,17 @@ export function SessionConsole({
     );
   };
 
-  const progressionNote = activeExercises
-    .filter((e) => e.weeklyIncrement > 0)
+  const progressingExercises = visibleExercises.filter((e) => e.weeklyIncrement > 0);
+  const fullProgressionNote = progressingExercises
     .map((e) => `${e.name} ${formatWeeklyIncrement(e.weeklyIncrement, e.unit)}`)
     .join(' · ');
+  const progressionNote =
+    progressingExercises.length > 4
+      ? `${progressingExercises
+          .slice(0, 4)
+          .map((e) => `${e.name} ${formatWeeklyIncrement(e.weeklyIncrement, e.unit)}`)
+          .join(' · ')} +${progressingExercises.length - 4} more`
+      : fullProgressionNote;
 
   return (
     <section
@@ -258,6 +327,14 @@ export function SessionConsole({
             {isFuture && <span className="status-tag is-locked">Upcoming</span>}
             {weekend && <span className="status-tag is-bonus">Weekend Bonus</span>}
             {currentUser && <span className="status-tag is-week">Week {sampleWeek}</span>}
+            {isSubsetVisible && (
+              <span
+                className="status-tag is-subset"
+                title={`Complete any ${effectiveRequired} of your ${visibleExercises.length} visible workouts to finish a session`}
+              >
+                Pick {effectiveRequired} of {visibleExercises.length}
+              </span>
+            )}
             {fullDayDone && <span className="status-tag is-emerald">3/3 Sweep</span>}
           </div>
 
@@ -330,7 +407,12 @@ export function SessionConsole({
               ) : (
                 <span>Start a new streak today</span>
               )}
-              {progressionNote ? <span className="progression-hint"> · {progressionNote}</span> : null}
+              {progressionNote ? (
+                <span className="progression-hint" title={fullProgressionNote}>
+                  {' '}
+                  · {progressionNote}
+                </span>
+              ) : null}
             </p>
           )
         ) : (
@@ -353,7 +435,7 @@ export function SessionConsole({
         >
           {SESSION_PERIODS.map((slot) => {
             const st = slotStatuses[slot];
-            const ratio = st.totalCount > 0 ? st.completedCount / st.totalCount : 0;
+            const ratio = Math.min(1, st.requiredCount > 0 ? st.completedCount / st.requiredCount : 0);
             return (
               <div key={slot} className="daily-progress-track">
                 <div
@@ -387,7 +469,16 @@ export function SessionConsole({
               <Icon size={14} />
               <span className="mobile-slot-label">{short}</span>
               <span className="mobile-slot-badge">
-                {st.done ? <CheckIcon size={10} /> : `${st.completedCount}/${st.totalCount}`}
+                {st.done ? (
+                  <>
+                    <CheckIcon size={10} />
+                    {st.bonusCount > 0 ? (
+                      <span className="mobile-slot-bonus">+{st.bonusCount}</span>
+                    ) : null}
+                  </>
+                ) : (
+                  `${st.completedCount}/${st.requiredCount}`
+                )}
               </span>
             </button>
           );

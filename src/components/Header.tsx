@@ -2,14 +2,15 @@ import type { AppView, ExerciseDefinition, Member } from '../types';
 import {
   formatExerciseAmount,
   getActiveExercises,
+  getEffectiveRequiredCount,
   getInitials,
   getUserExerciseTarget,
+  getVisibleExercisesForUser,
 } from '../lib/stats';
 import {
   BellIcon,
   CalendarIcon,
   MatrixIcon,
-  RefreshIcon,
   TrophyIcon,
   UsersIcon,
 } from './Icons';
@@ -17,12 +18,11 @@ import {
 interface HeaderProps {
   clubName: string;
   exercises: ExerciseDefinition[];
+  requiredExercisesPerSession?: number;
   todayKey: string;
   activeView: AppView;
   onChangeView: (view: AppView) => void;
   currentUser: Member | null;
-  syncStatus: 'idle' | 'saving' | 'saved' | 'error';
-  onRefreshSync: () => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
   onOpenReminders: () => void;
   onLogout: () => void;
@@ -43,31 +43,39 @@ const NAV_ITEMS: Array<{
 export function Header({
   clubName,
   exercises,
+  requiredExercisesPerSession,
   todayKey,
   activeView,
   onChangeView,
   currentUser,
-  syncStatus,
-  onRefreshSync,
   onOpenAuth,
   onOpenReminders,
   onLogout,
 }: HeaderProps) {
   const activeExercises = getActiveExercises(exercises);
-  const formulaSummary = activeExercises
+  const effectiveRequired = getEffectiveRequiredCount(
+    activeExercises.length,
+    requiredExercisesPerSession,
+  );
+  const visibleExercises = getVisibleExercisesForUser(
+    activeExercises,
+    currentUser?.hiddenExerciseIds,
+    requiredExercisesPerSession,
+  );
+  const isSubsetVisible = visibleExercises.length > effectiveRequired;
+  const fullFormulaSummary = visibleExercises
+    .map((ex) => {
+      const { target } = getUserExerciseTarget(currentUser, ex, todayKey);
+      return `${formatExerciseAmount(target, ex.unit)} ${ex.name}`;
+    })
+    .join(' · ');
+  const compactFormulaSummary = visibleExercises
     .slice(0, 4)
     .map((ex) => {
       const { target } = getUserExerciseTarget(currentUser, ex, todayKey);
       return `${formatExerciseAmount(target, ex.unit)} ${ex.name}`;
     })
     .join(' · ');
-
-  const syncLabel =
-    syncStatus === 'saving'
-      ? 'Saving…'
-      : syncStatus === 'error'
-        ? 'Sync error'
-        : 'SQLite live';
 
   return (
     <>
@@ -91,9 +99,10 @@ export function Header({
               </span>
               <span className="brand-copy">
                 <span className="brand-name">{clubName}</span>
-                <span className="brand-formula">
-                  {formulaSummary}
-                  {activeExercises.length > 4 ? ` +${activeExercises.length - 4}` : ''} · 3×/day
+                <span className="brand-formula" title={fullFormulaSummary || undefined}>
+                  {isSubsetVisible
+                    ? `Pick ${effectiveRequired} of ${visibleExercises.length} workouts · 3×/day`
+                    : `${compactFormulaSummary}${visibleExercises.length > 4 ? ` +${visibleExercises.length - 4}` : ''} · 3×/day`}
                 </span>
               </span>
             </button>
@@ -115,18 +124,6 @@ export function Header({
           </nav>
 
           <div className="topbar-right">
-            <button
-              type="button"
-              className={`sync-pill is-${syncStatus}`}
-              onClick={onRefreshSync}
-              title={`Reload latest board state from SQLite (${syncLabel})`}
-              aria-label={`Sync status: ${syncLabel}. Tap to refresh.`}
-            >
-              <span className="sync-dot" />
-              <span className="sync-text">{syncLabel}</span>
-              <RefreshIcon size={12} className="sync-refresh-icon" />
-            </button>
-
             {currentUser ? (
               <>
                 <button

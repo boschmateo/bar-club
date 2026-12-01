@@ -277,6 +277,390 @@ describe('Bar Club v3 SQLite + Custom Baselines + Weekly Progression + 3 Slots',
     }
   });
 
+  it('supports creating/editing workout logos, weekly increments, sort order, restore seeding, and min workouts per session', async () => {
+    const srv = await startTestServer();
+    cleanup = srv.close;
+
+    // Register admin
+    const regAdmin = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'admin',
+        password: 'secret-password',
+        name: 'Admin',
+      }),
+    });
+    expect(regAdmin.status).toBe(201);
+    const adminCookie = extractCookie(regAdmin);
+    const initialBoard = (await regAdmin.json()) as {
+      settings: { requiredExercisesPerSession: number };
+      exercises: Array<{ id: string; icon: string; sortOrder: number }>;
+    };
+    expect(initialBoard.settings.requiredExercisesPerSession).toBe(3);
+
+    // Create workout with custom logo + flat weekly increment (0)
+    const createRes = await fetch(`${srv.baseUrl}/api/exercises`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        name: 'Kettlebell Swings',
+        unit: 'reps',
+        defaultBaseline: 15,
+        weeklyIncrement: 0,
+        icon: 'kettlebell',
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const afterCreate = (await createRes.json()) as {
+      exercises: Array<{
+        id: string;
+        name: string;
+        unit: string;
+        defaultBaseline: number;
+        weeklyIncrement: number;
+        icon: string;
+        sortOrder: number;
+        active: boolean;
+      }>;
+    };
+    const kb = afterCreate.exercises.find((e) => e.id === 'kettlebell_swings');
+    expect(kb).toMatchObject({
+      name: 'Kettlebell Swings',
+      unit: 'reps',
+      defaultBaseline: 15,
+      weeklyIncrement: 0,
+      icon: 'kettlebell',
+      active: true,
+    });
+
+    // Reject unknown icon kind on create & edit
+    const badIconCreate = await fetch(`${srv.baseUrl}/api/exercises`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        name: 'Bad Icon',
+        unit: 'reps',
+        defaultBaseline: 5,
+        weeklyIncrement: 1,
+        icon: 'not_a_real_icon',
+      }),
+    });
+    expect(badIconCreate.status).toBe(400);
+
+    const badIconPatch = await fetch(`${srv.baseUrl}/api/exercises/kettlebell_swings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ icon: 'bogus_icon' }),
+    });
+    expect(badIconPatch.status).toBe(400);
+
+    // Edit existing workout: name, icon, unit, defaultBaseline, weeklyIncrement, sortOrder
+    const editRes = await fetch(`${srv.baseUrl}/api/exercises/kettlebell_swings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        name: 'Hollow Plank',
+        unit: 'seconds',
+        defaultBaseline: 45,
+        weeklyIncrement: 5,
+        icon: 'plank',
+        sortOrder: 0,
+      }),
+    });
+    expect(editRes.status).toBe(200);
+    const afterEdit = (await editRes.json()) as {
+      exercises: Array<{
+        id: string;
+        name: string;
+        unit: string;
+        defaultBaseline: number;
+        weeklyIncrement: number;
+        icon: string;
+        sortOrder: number;
+        active: boolean;
+      }>;
+    };
+    const edited = afterEdit.exercises.find((e) => e.id === 'kettlebell_swings');
+    expect(edited).toMatchObject({
+      name: 'Hollow Plank',
+      unit: 'seconds',
+      defaultBaseline: 45,
+      weeklyIncrement: 5,
+      icon: 'plank',
+      sortOrder: 0,
+      active: true,
+    });
+
+    // Archive workout, register a new user while archived, then restore -> new user gets seeded
+    const archiveRes = await fetch(`${srv.baseUrl}/api/exercises/kettlebell_swings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ active: false }),
+    });
+    expect(archiveRes.status).toBe(200);
+
+    const regMember = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'sara',
+        password: 'sara-password',
+        name: 'Sara',
+      }),
+    });
+    expect(regMember.status).toBe(201);
+    const saraCookie = extractCookie(regMember);
+
+    // Non-admin cannot update requiredExercisesPerSession or export DB JSON
+    const forbiddenSettings = await fetch(`${srv.baseUrl}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: saraCookie },
+      body: JSON.stringify({ requiredExercisesPerSession: 2 }),
+    });
+    expect(forbiddenSettings.status).toBe(403);
+
+    const unauthExport = await fetch(`${srv.baseUrl}/api/admin/export`);
+    expect(unauthExport.status).toBe(401);
+
+    const forbiddenExport = await fetch(`${srv.baseUrl}/api/admin/export`, {
+      headers: { Cookie: saraCookie },
+    });
+    expect(forbiddenExport.status).toBe(403);
+
+    const adminExport = await fetch(`${srv.baseUrl}/api/admin/export`, {
+      headers: { Cookie: adminCookie },
+    });
+    expect(adminExport.status).toBe(200);
+    const exported = (await adminExport.json()) as { exercises: unknown[]; members: unknown[] };
+    expect(Array.isArray(exported.exercises)).toBe(true);
+    expect(Array.isArray(exported.members)).toBe(true);
+
+    // Restore archived workout -> Sara receives a default target row
+    const restoreRes = await fetch(`${srv.baseUrl}/api/exercises/kettlebell_swings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ active: true }),
+    });
+    expect(restoreRes.status).toBe(200);
+    const afterRestore = (await restoreRes.json()) as {
+      members: Array<{ username: string; targets: Record<string, { baseline: number }> }>;
+    };
+    const sara = afterRestore.members.find((m) => m.username === 'sara');
+    expect(sara?.targets.kettlebell_swings?.baseline).toBe(45);
+
+    // Guard against archiving the last remaining active exercise
+    for (const id of ['pull_ups', 'dead_hang', 'push_ups']) {
+      const r = await fetch(`${srv.baseUrl}/api/exercises/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ active: false }),
+      });
+      expect(r.status).toBe(200);
+    }
+    const lastArchive = await fetch(`${srv.baseUrl}/api/exercises/kettlebell_swings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ active: false }),
+    });
+    expect(lastArchive.status).toBe(400);
+
+    // Update requiredExercisesPerSession & test clamping + invalid value handling
+    const setReq2 = await fetch(`${srv.baseUrl}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ requiredExercisesPerSession: 2 }),
+    });
+    expect(setReq2.status).toBe(200);
+    const boardReq2 = (await setReq2.json()) as {
+      settings: { requiredExercisesPerSession: number };
+    };
+    expect(boardReq2.settings.requiredExercisesPerSession).toBe(2);
+
+    const clampLow = await fetch(`${srv.baseUrl}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ requiredExercisesPerSession: 0 }),
+    });
+    expect(clampLow.status).toBe(200);
+    expect(
+      ((await clampLow.json()) as { settings: { requiredExercisesPerSession: number } }).settings
+        .requiredExercisesPerSession,
+    ).toBe(1);
+
+    const clampHigh = await fetch(`${srv.baseUrl}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ requiredExercisesPerSession: 99 }),
+    });
+    expect(clampHigh.status).toBe(200);
+    expect(
+      ((await clampHigh.json()) as { settings: { requiredExercisesPerSession: number } }).settings
+        .requiredExercisesPerSession,
+    ).toBe(20);
+
+    const invalidReq = await fetch(`${srv.baseUrl}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ requiredExercisesPerSession: 'not-a-number' }),
+    });
+    expect(invalidReq.status).toBe(400);
+  });
+
+  it('idempotently migrates existing v3 club_settings without required_exercises_per_session column', () => {
+    const tmpFile = path.join(os.tmpdir(), `bar-club-idea003-migrate-${Date.now()}.sqlite`);
+    try {
+      // Simulate existing production DB created prior to IDEA-003
+      const raw = new DatabaseSync(tmpFile);
+      raw.exec(`
+        CREATE TABLE club_settings (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          club_name TEXT NOT NULL DEFAULT 'SPBarOffice',
+          schedule TEXT NOT NULL DEFAULT 'weekdays',
+          streak_rule TEXT NOT NULL DEFAULT 'full',
+          pull_ups_target INTEGER NOT NULL DEFAULT 5,
+          hang_seconds_target INTEGER NOT NULL DEFAULT 60,
+          push_ups_target INTEGER NOT NULL DEFAULT 10,
+          invite_code TEXT NOT NULL DEFAULT '',
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE users (
+          id TEXT PRIMARY KEY,
+          username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          display_name TEXT NOT NULL,
+          role TEXT NOT NULL DEFAULT 'Office',
+          color TEXT NOT NULL DEFAULT '#1D5CE0',
+          password_hash TEXT NOT NULL,
+          is_admin INTEGER NOT NULL DEFAULT 0,
+          joined_at TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE exercises (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          unit TEXT NOT NULL DEFAULT 'reps',
+          default_baseline INTEGER NOT NULL,
+          weekly_increment INTEGER NOT NULL DEFAULT 0,
+          icon TEXT NOT NULL DEFAULT 'generic',
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO club_settings VALUES (1, 'SPBarOffice', 'weekdays', 'two', 5, 60, 10, 'JOIN', '2026-12-01T10:00:00Z');
+        INSERT INTO users VALUES ('u1', 'roger', 'Roger', 'Data', '#1D5CE0', 'scrypt$00$00', 1, '2026-12-01', '2026-12-01T10:00:00Z');
+        INSERT INTO exercises VALUES ('pull_ups', 'Pull-ups', 'reps', 5, 1, 'pullup', 0, 1, '2026-12-01T10:00:00Z');
+      `);
+      raw.close();
+
+      // First open adds required_exercises_per_session defaulting to 3 and keeps existing settings/users
+      const migrated1 = new BarClubDb(tmpFile);
+      expect(migrated1.getSettings(true)).toMatchObject({
+        clubName: 'SPBarOffice',
+        schedule: 'weekdays',
+        streakRule: 'two',
+        requiredExercisesPerSession: 3,
+        inviteCode: 'JOIN',
+      });
+      expect(migrated1.countUsers()).toBe(1);
+      expect(migrated1.listExercises(true)).toHaveLength(1);
+      migrated1.updateSettings({ requiredExercisesPerSession: 4 });
+      migrated1.close();
+
+      // Second open is idempotent and preserves customized value (4)
+      const migrated2 = new BarClubDb(tmpFile);
+      expect(migrated2.getSettings().requiredExercisesPerSession).toBe(4);
+      expect(migrated2.listPublicUsers()[0].hiddenExerciseIds).toEqual([]);
+      migrated2.close();
+    } finally {
+      for (const f of [tmpFile, `${tmpFile}-wal`, `${tmpFile}-shm`]) {
+        if (fs.existsSync(f)) fs.unlinkSync(f);
+      }
+    }
+  });
+
+  it('allows users to hide/show workouts via profile while enforcing the minimum visible threshold', async () => {
+    const srv = await startTestServer();
+    cleanup = srv.close;
+
+    const regAdmin = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'roger',
+        password: 'secret-password',
+        name: 'Roger',
+      }),
+    });
+    expect(regAdmin.status).toBe(201);
+    const adminCookie = extractCookie(regAdmin);
+
+    // Add 2 more workouts -> 5 active total, min 3 required
+    await fetch(`${srv.baseUrl}/api/exercises`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ name: 'Dips', unit: 'reps', defaultBaseline: 8, weeklyIncrement: 1, icon: 'dip' }),
+    });
+    await fetch(`${srv.baseUrl}/api/exercises`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ name: 'Plank', unit: 'seconds', defaultBaseline: 45, weeklyIncrement: 5, icon: 'plank' }),
+    });
+
+    // Hiding 2 of 5 (leaving 3 visible) succeeds and persists
+    const hideTwo = await fetch(`${srv.baseUrl}/api/auth/profile`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ hiddenExerciseIds: ['dead_hang', 'push_ups'] }),
+    });
+    expect(hideTwo.status).toBe(200);
+    const afterHideTwo = (await hideTwo.json()) as {
+      currentUser: { hiddenExerciseIds: string[] };
+    };
+    expect(afterHideTwo.currentUser.hiddenExerciseIds).toEqual(['dead_hang', 'push_ups']);
+
+    // Hiding 3 of 5 (leaving only 2 visible < min 3) is rejected with 400
+    const hideThree = await fetch(`${srv.baseUrl}/api/auth/profile`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ hiddenExerciseIds: ['dead_hang', 'push_ups', 'dips'] }),
+    });
+    expect(hideThree.status).toBe(400);
+    const errBody = (await hideThree.json()) as { error: string };
+    expect(errBody.error).toContain('at least 3');
+
+    // Lowering club min to 2 allows hiding 3 of 5 (leaving 2 visible), still blocks hiding 4
+    await fetch(`${srv.baseUrl}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ requiredExercisesPerSession: 2 }),
+    });
+    const hideThreeNow = await fetch(`${srv.baseUrl}/api/auth/profile`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ hiddenExerciseIds: ['dead_hang', 'push_ups', 'dips'] }),
+    });
+    expect(hideThreeNow.status).toBe(200);
+
+    const hideFour = await fetch(`${srv.baseUrl}/api/auth/profile`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ hiddenExerciseIds: ['dead_hang', 'push_ups', 'dips', 'plank'] }),
+    });
+    expect(hideFour.status).toBe(400);
+
+    // Clearing hiddenExerciseIds restores full lineup
+    const showAll = await fetch(`${srv.baseUrl}/api/auth/profile`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ hiddenExerciseIds: [] }),
+    });
+    expect(showAll.status).toBe(200);
+    expect(
+      ((await showAll.json()) as { currentUser: { hiddenExerciseIds: string[] } }).currentUser
+        .hiddenExerciseIds,
+    ).toEqual([]);
+  });
+
   it('restricts PUT /api/logs/:dateKey to today and yesterday with timezone safety (IDEA-001)', async () => {
     // 2026-12-01 23:30 UTC -> 2026-12-02 00:30 in Europe/Madrid, 2026-12-01 18:30 in America/New_York
     const fixedNow = new Date('2026-12-01T23:30:00Z');

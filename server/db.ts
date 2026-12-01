@@ -12,7 +12,37 @@ export const SESSION_PERIODS: readonly SessionPeriod[] = ['am', 'pm', 'night'];
 export type StreakSchedule = 'weekdays' | 'everyday';
 export type StreakRule = 'full' | 'two' | 'any';
 export type ExerciseUnit = 'reps' | 'seconds';
-export type ExerciseIconKind = 'pullup' | 'hang' | 'pushup' | 'generic';
+
+export const EXERCISE_ICON_KINDS = [
+  'pullup',
+  'hang',
+  'pushup',
+  'dip',
+  'squat',
+  'plank',
+  'lunge',
+  'burpee',
+  'core',
+  'row',
+  'muscleup',
+  'jumprope',
+  'cardio',
+  'kettlebell',
+  'stretch',
+  'generic',
+] as const;
+
+export type ExerciseIconKind = (typeof EXERCISE_ICON_KINDS)[number];
+
+const EXERCISE_ICON_SET = new Set<string>(EXERCISE_ICON_KINDS);
+
+export function isExerciseIconKind(value: unknown): value is ExerciseIconKind {
+  return typeof value === 'string' && EXERCISE_ICON_SET.has(value);
+}
+
+export const DEFAULT_REQUIRED_EXERCISES = 3;
+export const MIN_REQUIRED_EXERCISES = 1;
+export const MAX_REQUIRED_EXERCISES = 20;
 
 export interface ExerciseDefinition {
   id: string;
@@ -51,6 +81,7 @@ export interface ClubSettingsRecord {
   clubName: string;
   schedule: StreakSchedule;
   streakRule: StreakRule;
+  requiredExercisesPerSession: number;
   hasInviteCode: boolean;
   inviteCode?: string;
   updatedAt: string;
@@ -65,6 +96,7 @@ export interface PublicUser {
   isAdmin: boolean;
   joinedAt: string;
   targets: Record<string, UserExerciseTarget>;
+  hiddenExerciseIds: string[];
 }
 
 export interface InternalUser extends PublicUser {
@@ -103,6 +135,7 @@ interface SettingsRow {
   club_name: string;
   schedule: string;
   streak_rule: string;
+  required_exercises_per_session?: number;
   pull_ups_target?: number;
   hang_seconds_target?: number;
   push_ups_target?: number;
@@ -130,6 +163,7 @@ interface UserRow {
   password_hash: string;
   is_admin: number;
   joined_at: string;
+  hidden_exercise_ids?: string;
 }
 
 interface UserTargetRow {
@@ -306,6 +340,7 @@ export class BarClubDb {
         club_name TEXT NOT NULL DEFAULT 'SPBarOffice',
         schedule TEXT NOT NULL DEFAULT 'weekdays',
         streak_rule TEXT NOT NULL DEFAULT 'full',
+        required_exercises_per_session INTEGER NOT NULL DEFAULT 3,
         pull_ups_target INTEGER NOT NULL DEFAULT 5,
         hang_seconds_target INTEGER NOT NULL DEFAULT 60,
         push_ups_target INTEGER NOT NULL DEFAULT 10,
@@ -322,6 +357,7 @@ export class BarClubDb {
         password_hash TEXT NOT NULL,
         is_admin INTEGER NOT NULL DEFAULT 0,
         joined_at TEXT NOT NULL,
+        hidden_exercise_ids TEXT NOT NULL DEFAULT '[]',
         created_at TEXT NOT NULL
       );
 
@@ -407,6 +443,25 @@ export class BarClubDb {
       CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
     `);
 
+    // Idempotent, non-destructive migration for existing production databases
+    const settingsCols = this.db
+      .prepare('PRAGMA table_info(club_settings)')
+      .all() as unknown as Array<{ name: string }>;
+    if (!settingsCols.some((c) => c.name === 'required_exercises_per_session')) {
+      this.db.exec(
+        `ALTER TABLE club_settings ADD COLUMN required_exercises_per_session INTEGER NOT NULL DEFAULT ${DEFAULT_REQUIRED_EXERCISES};`,
+      );
+    }
+
+    const userCols = this.db
+      .prepare('PRAGMA table_info(users)')
+      .all() as unknown as Array<{ name: string }>;
+    if (!userCols.some((c) => c.name === 'hidden_exercise_ids')) {
+      this.db.exec(
+        "ALTER TABLE users ADD COLUMN hidden_exercise_ids TEXT NOT NULL DEFAULT '[]';",
+      );
+    }
+
     const existingSettings = this.db.prepare('SELECT * FROM club_settings WHERE id = 1').get() as
       | SettingsRow
       | undefined;
@@ -415,10 +470,10 @@ export class BarClubDb {
       this.db
         .prepare(
           `INSERT INTO club_settings
-            (id, club_name, schedule, streak_rule, pull_ups_target, hang_seconds_target, push_ups_target, invite_code, updated_at)
-           VALUES (1, 'SPBarOffice', 'weekdays', 'full', 5, 60, 10, '', ?)`,
+            (id, club_name, schedule, streak_rule, required_exercises_per_session, pull_ups_target, hang_seconds_target, push_ups_target, invite_code, updated_at)
+           VALUES (1, 'SPBarOffice', 'weekdays', 'full', ?, 5, 60, 10, '', ?)`,
         )
-        .run(nowIso);
+        .run(DEFAULT_REQUIRED_EXERCISES, nowIso);
     }
 
     // Seed default exercises if table is empty (inheriting any customized legacy club targets)
@@ -518,11 +573,17 @@ export class BarClubDb {
 
     const streakRule: StreakRule =
       row.streak_rule === 'any' || row.streak_rule === 'two' ? row.streak_rule : 'full';
+    const requiredExercisesPerSession = clampInt(
+      Number(row.required_exercises_per_session ?? DEFAULT_REQUIRED_EXERCISES),
+      MIN_REQUIRED_EXERCISES,
+      MAX_REQUIRED_EXERCISES,
+    );
 
     const record: ClubSettingsRecord = {
       clubName: row.club_name,
       schedule: row.schedule === 'everyday' ? 'everyday' : 'weekdays',
       streakRule,
+      requiredExercisesPerSession,
       hasInviteCode: row.invite_code.trim().length > 0,
       updatedAt: row.updated_at,
     };
@@ -544,6 +605,7 @@ export class BarClubDb {
     clubName?: string;
     schedule?: StreakSchedule;
     streakRule?: StreakRule;
+    requiredExercisesPerSession?: number;
     inviteCode?: string;
   }): ClubSettingsRecord {
     const current = this.getSettings(true);
@@ -556,6 +618,15 @@ export class BarClubDb {
       patch.streakRule === 'any' || patch.streakRule === 'two' || patch.streakRule === 'full'
         ? patch.streakRule
         : current.streakRule;
+    const requiredExercisesPerSession =
+      patch.requiredExercisesPerSession !== undefined &&
+      Number.isFinite(patch.requiredExercisesPerSession)
+        ? clampInt(
+            patch.requiredExercisesPerSession,
+            MIN_REQUIRED_EXERCISES,
+            MAX_REQUIRED_EXERCISES,
+          )
+        : current.requiredExercisesPerSession;
     const inviteCode =
       patch.inviteCode !== undefined
         ? patch.inviteCode.trim().slice(0, 40)
@@ -565,10 +636,17 @@ export class BarClubDb {
     this.db
       .prepare(
         `UPDATE club_settings
-         SET club_name = ?, schedule = ?, streak_rule = ?, invite_code = ?, updated_at = ?
+         SET club_name = ?, schedule = ?, streak_rule = ?, required_exercises_per_session = ?, invite_code = ?, updated_at = ?
          WHERE id = 1`,
       )
-      .run(clubName, schedule, streakRule, inviteCode, updatedAt);
+      .run(
+        clubName,
+        schedule,
+        streakRule,
+        requiredExercisesPerSession,
+        inviteCode,
+        updatedAt,
+      );
 
     return this.getSettings(true);
   }
@@ -616,12 +694,11 @@ export class BarClubDb {
     const unit: ExerciseUnit = input.unit === 'seconds' ? 'seconds' : 'reps';
     const defaultBaseline = clampInt(input.defaultBaseline, 1, 600);
     const weeklyIncrement = clampInt(input.weeklyIncrement, 0, 120);
-    const icon: ExerciseIconKind =
-      input.icon === 'pullup' || input.icon === 'hang' || input.icon === 'pushup'
-        ? input.icon
-        : unit === 'seconds'
-          ? 'hang'
-          : 'generic';
+    const icon: ExerciseIconKind = isExerciseIconKind(input.icon)
+      ? input.icon
+      : unit === 'seconds'
+        ? 'hang'
+        : 'generic';
     const nowIso = new Date().toISOString();
     const todayKey = getLocalTodayKey();
 
@@ -670,6 +747,8 @@ export class BarClubDb {
       unit?: ExerciseUnit;
       defaultBaseline?: number;
       weeklyIncrement?: number;
+      icon?: ExerciseIconKind;
+      sortOrder?: number;
       active?: boolean;
     },
   ): ExerciseDefinition | null {
@@ -681,6 +760,11 @@ export class BarClubDb {
       patch.unit === 'seconds' || patch.unit === 'reps' ? patch.unit : existing.unit;
     const defaultBaseline = clampInt(patch.defaultBaseline ?? existing.defaultBaseline, 1, 600);
     const weeklyIncrement = clampInt(patch.weeklyIncrement ?? existing.weeklyIncrement, 0, 120);
+    const icon: ExerciseIconKind = isExerciseIconKind(patch.icon) ? patch.icon : existing.icon;
+    const sortOrder =
+      patch.sortOrder !== undefined && Number.isFinite(patch.sortOrder)
+        ? clampInt(patch.sortOrder, 0, 1000)
+        : existing.sortOrder;
     const active = patch.active !== undefined ? patch.active : existing.active;
 
     // Prevent archiving the last remaining active exercise
@@ -691,13 +775,36 @@ export class BarClubDb {
       }
     }
 
-    this.db
-      .prepare(
-        `UPDATE exercises
-         SET name = ?, unit = ?, default_baseline = ?, weekly_increment = ?, active = ?
-         WHERE id = ?`,
-      )
-      .run(name, unit, defaultBaseline, weeklyIncrement, active ? 1 : 0, id);
+    const restoring = active && !existing.active;
+    const todayKey = getLocalTodayKey();
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db
+        .prepare(
+          `UPDATE exercises
+           SET name = ?, unit = ?, default_baseline = ?, weekly_increment = ?, icon = ?, sort_order = ?, active = ?
+           WHERE id = ?`,
+        )
+        .run(name, unit, defaultBaseline, weeklyIncrement, icon, sortOrder, active ? 1 : 0, id);
+
+      // When restoring an archived workout, seed any members who joined while it was archived
+      if (restoring) {
+        const users = this.db.prepare('SELECT id FROM users').all() as unknown as Array<{ id: string }>;
+        const insertTarget = this.db.prepare(
+          `INSERT OR IGNORE INTO user_exercise_targets (user_id, exercise_id, baseline, started_at)
+           VALUES (?, ?, ?, ?)`,
+        );
+        for (const u of users) {
+          insertTarget.run(u.id, id, defaultBaseline, todayKey);
+        }
+      }
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
 
     return this.getExerciseById(id);
   }
@@ -743,7 +850,7 @@ export class BarClubDb {
   listPublicUsers(): PublicUser[] {
     const rows = this.db
       .prepare(
-        `SELECT id, username, display_name, role, color, is_admin, joined_at
+        `SELECT id, username, display_name, role, color, is_admin, joined_at, hidden_exercise_ids
          FROM users
          ORDER BY created_at ASC`,
       )
@@ -759,7 +866,28 @@ export class BarClubDb {
       isAdmin: row.is_admin === 1,
       joinedAt: row.joined_at,
       targets: targetMap.get(row.id) ?? {},
+      hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
     }));
+  }
+
+  private sanitizeAndValidateHiddenExercises(rawIds: readonly string[]): string[] {
+    const allExercises = this.listExercises(true);
+    const activeExercises = allExercises.filter((ex) => ex.active);
+    const knownIds = new Set(allExercises.map((ex) => ex.id));
+    const uniqueClean = Array.from(
+      new Set(rawIds.filter((id): id is string => typeof id === 'string' && knownIds.has(id))),
+    );
+    const hiddenSet = new Set(uniqueClean);
+    const settings = this.getSettings(false);
+    const minVisible = Math.min(
+      Math.max(MIN_REQUIRED_EXERCISES, settings.requiredExercisesPerSession),
+      activeExercises.length,
+    );
+    const visibleActiveCount = activeExercises.filter((ex) => !hiddenSet.has(ex.id)).length;
+    if (visibleActiveCount < minVisible) {
+      throw new Error(`MIN_VISIBLE_EXERCISES:${minVisible}`);
+    }
+    return uniqueClean;
   }
 
   getUserByUsername(username: string): InternalUser | null {
@@ -786,11 +914,15 @@ export class BarClubDb {
     joinedAt?: string;
     forceAdmin?: boolean;
     baselines?: Record<string, number>;
+    hiddenExerciseIds?: string[];
   }): PublicUser {
     const nowIso = new Date().toISOString();
     const joinedAt = input.joinedAt ?? getLocalTodayKey();
     const id = input.id ?? `u_${crypto.randomBytes(6).toString('hex')}`;
     const activeExercises = this.listExercises(false);
+    const hiddenExerciseIds = input.hiddenExerciseIds
+      ? this.sanitizeAndValidateHiddenExercises(input.hiddenExerciseIds)
+      : [];
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -800,8 +932,8 @@ export class BarClubDb {
       this.db
         .prepare(
           `INSERT INTO users
-            (id, username, display_name, role, color, password_hash, is_admin, joined_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (id, username, display_name, role, color, password_hash, is_admin, joined_at, hidden_exercise_ids, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -812,6 +944,7 @@ export class BarClubDb {
           input.passwordHash,
           isAdmin,
           joinedAt,
+          JSON.stringify(hiddenExerciseIds),
           nowIso,
         );
 
@@ -841,6 +974,7 @@ export class BarClubDb {
         isAdmin: isAdmin === 1,
         joinedAt,
         targets,
+        hiddenExerciseIds,
       };
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -856,6 +990,7 @@ export class BarClubDb {
       color?: string;
       passwordHash?: string;
       baselines?: Record<string, number>;
+      hiddenExerciseIds?: string[];
     },
   ): PublicUser | null {
     const existing = this.getUserById(userId);
@@ -865,16 +1000,27 @@ export class BarClubDb {
     const role = (patch.role ?? existing.role).trim().slice(0, 28) || 'Office';
     const color = patch.color ?? existing.color;
     const passwordHash = patch.passwordHash ?? existing.passwordHash;
+    const hiddenExerciseIds =
+      patch.hiddenExerciseIds !== undefined
+        ? this.sanitizeAndValidateHiddenExercises(patch.hiddenExerciseIds)
+        : existing.hiddenExerciseIds;
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db
         .prepare(
           `UPDATE users
-           SET display_name = ?, role = ?, color = ?, password_hash = ?
+           SET display_name = ?, role = ?, color = ?, password_hash = ?, hidden_exercise_ids = ?
            WHERE id = ?`,
         )
-        .run(displayName, role, color, passwordHash, userId);
+        .run(
+          displayName,
+          role,
+          color,
+          passwordHash,
+          JSON.stringify(hiddenExerciseIds),
+          userId,
+        );
 
       if (patch.baselines) {
         const exercises = this.listExercises(true);
@@ -906,6 +1052,7 @@ export class BarClubDb {
       isAdmin: existing.isAdmin,
       joinedAt: existing.joinedAt,
       targets: this.getUserTargets(userId),
+      hiddenExerciseIds,
     };
   }
 
@@ -943,7 +1090,7 @@ export class BarClubDb {
     const nowIso = now.toISOString();
     const row = this.db
       .prepare(
-        `SELECT u.id, u.username, u.display_name, u.role, u.color, u.is_admin, u.joined_at, s.expires_at
+        `SELECT u.id, u.username, u.display_name, u.role, u.color, u.is_admin, u.joined_at, u.hidden_exercise_ids, s.expires_at
          FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ?`,
@@ -978,6 +1125,7 @@ export class BarClubDb {
         isAdmin: row.is_admin === 1,
         joinedAt: row.joined_at,
         targets: this.getUserTargets(row.id),
+        hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
       },
       expiresAt,
       refreshed,
@@ -1229,7 +1377,7 @@ export class BarClubDb {
   listUsersWithPushSubscriptions(): PublicUser[] {
     const rows = this.db
       .prepare(
-        `SELECT DISTINCT u.id, u.username, u.display_name, u.role, u.color, u.is_admin, u.joined_at
+        `SELECT DISTINCT u.id, u.username, u.display_name, u.role, u.color, u.is_admin, u.joined_at, u.hidden_exercise_ids
          FROM users u
          JOIN push_subscriptions ps ON ps.user_id = u.id`,
       )
@@ -1245,6 +1393,7 @@ export class BarClubDb {
       isAdmin: row.is_admin === 1,
       joinedAt: row.joined_at,
       targets: targetMap.get(row.id) ?? {},
+      hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
     }));
   }
 
@@ -1385,6 +1534,7 @@ export class BarClubDb {
       isAdmin: row.is_admin === 1,
       joinedAt: row.joined_at,
       targets: this.getUserTargets(row.id),
+      hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
     };
   }
 
@@ -1409,8 +1559,7 @@ export function createEmptyDayLog(): DayLog {
 }
 
 function mapExerciseRow(row: ExerciseRow): ExerciseDefinition {
-  const icon: ExerciseIconKind =
-    row.icon === 'pullup' || row.icon === 'hang' || row.icon === 'pushup' ? row.icon : 'generic';
+  const icon: ExerciseIconKind = isExerciseIconKind(row.icon) ? row.icon : 'generic';
   return {
     id: row.id,
     name: row.name,
@@ -1421,6 +1570,19 @@ function mapExerciseRow(row: ExerciseRow): ExerciseDefinition {
     sortOrder: row.sort_order,
     active: row.active === 1,
   };
+}
+
+function parseHiddenExerciseIds(raw: string | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(
+      new Set(parsed.filter((item): item is string => typeof item === 'string' && item.length > 0)),
+    );
+  } catch {
+    return [];
+  }
 }
 
 function clampInt(value: number, min: number, max: number): number {

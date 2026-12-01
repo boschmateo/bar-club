@@ -52,7 +52,7 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | [IDEA-001](#idea-001-restrict-workout-editing-to-1-day-back) | Restrict workout editing to 1 day back | `feature` | `done` | S | — | [PR #1](https://github.com/boschmateo/bar-club/pull/1) |
 | [IDEA-002](#idea-002-persist-login-sessions-across-deploys) | Persist login sessions across deploys | `bugfix` | `done` | S–M | — | [PR #1](https://github.com/boschmateo/bar-club/pull/1) |
-| [IDEA-003](#idea-003-admin-workout-catalog-logos-weekly-increases--min-3-to-complete) | Admin workout catalog, logos, weekly increases & min-3 to complete | `feature` | `todo` | L | — | _TBD_ |
+| [IDEA-003](#idea-003-admin-workout-catalog-logos-weekly-increases--min-3-to-complete) | Admin workout catalog, logos, weekly increases & min-3 to complete | `feature` | `done` | L | — | [PR #2](https://github.com/boschmateo/bar-club/pull/2) |
 | [IDEA-004](#idea-004-team--department-pills-pick-existing-or-create-new) | Team & department pills (pick existing or create new) | `feature` | `todo` | M | — | _TBD_ |
 | [IDEA-005](#idea-005-how-can-we-improve-avatars) | How can we improve avatars? | `exploration` | `todo` | S | — | _TBD_ |
 | [IDEA-006](#idea-006-local-on-device-camera-ai-rep-detection) | Local on-device camera AI rep detection | `exploration` | `done` | M | — | [Feasibility Report](docs/explorations/local-camera-ai-detection.md) ([PR #3](https://github.com/boschmateo/bar-club/pull/3)) |
@@ -161,11 +161,11 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 
 ### IDEA-003: Admin workout catalog, logos, weekly increases & min-3 to complete
 - **Type:** `feature`
-- **Status:** `todo`
+- **Status:** `done`
 - **Size:** L
 - **Suggested Branch:** `feat/idea-003-admin-workouts-logos-min-three`
 - **Depends On:** None (recommended to merge **before** `IDEA-007` and `IDEA-008`)
-- **PR / Output:** _TBD_
+- **PR / Output:** [PR #2](https://github.com/boschmateo/bar-club/pull/2)
 
 #### Original Request
 > [17:57, 1/12/2026] Ru ✌🏼: The admin can define workouts from the ui. From the subset of workouts each time the user needs to do at least three to be marked as done. Each one has its own logo. Weekly increases also need to be configured
