@@ -21,6 +21,7 @@ interface WallMatrixProps {
   currentUserId: string | null;
   onToggleOwnSession: (dateKey: string, period: SessionPeriod) => void;
   onInspectMemberOnBoard: (dateKey: string, memberId: string) => void;
+  onOpenAuth: (mode: 'login' | 'register') => void;
 }
 
 const SLOT_NAMES: Record<SessionPeriod, string> = { am: 'AM', pm: 'PM', night: 'Night' };
@@ -32,6 +33,7 @@ export function WallMatrix({
   currentUserId,
   onToggleOwnSession,
   onInspectMemberOnBoard,
+  onOpenAuth,
 }: WallMatrixProps) {
   const [rangeMode, setRangeMode] = useState<'recent14' | 'month'>('recent14');
   const [showWeekends, setShowWeekends] = useState(state.settings.schedule === 'everyday');
@@ -67,9 +69,16 @@ export function WallMatrix({
             {rangeMode === 'recent14'
               ? `Last ${dateKeys.length} ${showWeekends ? 'days' : 'office days'} side by side.`
               : `${formatMonthHeading(currentYear, currentMonth)} to date.`}{' '}
-            {currentUserId
-              ? 'Click any AM, PM, or Night slice on your highlighted row to toggle.'
-              : 'Sign in to toggle your own sessions directly from the grid.'}
+            {currentUserId ? (
+              'Click any AM, PM, or Night slice on your highlighted row to toggle.'
+            ) : (
+              <>
+                <button type="button" className="link-btn" onClick={() => onOpenAuth('login')}>
+                  Sign in
+                </button>{' '}
+                to toggle your own sessions directly from the grid.
+              </>
+            )}
           </p>
         </div>
 

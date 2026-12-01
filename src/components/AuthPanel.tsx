@@ -23,6 +23,7 @@ import {
   validateStepOne,
 } from '../lib/onboarding';
 import type { DifficultyPresetId, StepOneErrors } from '../lib/onboarding';
+import type { AuthMode } from '../lib/routing';
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -42,7 +43,8 @@ export interface AuthPanelProps {
   members: Member[];
   settings: ClubSettings;
   todayKey: string;
-  defaultMode?: 'login' | 'register';
+  defaultMode?: AuthMode;
+  onModeChange?: (mode: AuthMode) => void;
   onLogin: (username: string, password: string) => Promise<void>;
   onRegister: (input: {
     username: string;
@@ -53,7 +55,6 @@ export interface AuthPanelProps {
     inviteCode?: string;
     baselines: Record<string, number>;
   }) => Promise<void>;
-  onCancel?: () => void;
 }
 
 function baselinesToStrings(map: Record<string, number>): Record<string, string> {
@@ -73,14 +74,14 @@ export function AuthPanel({
   settings,
   todayKey,
   defaultMode,
+  onModeChange,
   onLogin,
   onRegister,
-  onCancel,
 }: AuthPanelProps) {
   const activeExercises = useMemo(() => getActiveExercises(exercises), [exercises]);
   const existingUsernames = useMemo(() => members.map((m) => m.username), [members]);
 
-  const [mode, setMode] = useState<'login' | 'register'>(
+  const [mode, setMode] = useState<AuthMode>(
     isFirstSetup ? 'register' : (defaultMode ?? 'register'),
   );
   const [step, setStep] = useState<1 | 2>(1);
@@ -116,6 +117,7 @@ export function AuthPanel({
     } else if (defaultMode) {
       setMode(defaultMode);
       setError(null);
+      setFieldErrors({});
     }
   }, [defaultMode, isFirstSetup]);
 
@@ -143,6 +145,17 @@ export function AuthPanel({
       return changed ? next : prev;
     });
   }, [activeExercises]);
+
+  const switchMode = (nextMode: AuthMode) => {
+    if (isFirstSetup || nextMode === mode) return;
+    setMode(nextMode);
+    setError(null);
+    setFieldErrors({});
+    if (nextMode === 'register') {
+      setStep(1);
+    }
+    onModeChange?.(nextMode);
+  };
 
   const activePreset = useMemo(
     () => detectMatchingPreset(activeExercises, baselines),
@@ -311,18 +324,24 @@ export function AuthPanel({
   return (
     <section
       className={`panel auth-panel ${mode === 'register' ? 'is-onboarding' : 'is-signin'}`}
-      aria-label={mode === 'login' ? `Sign in to ${clubName}` : `Join ${clubName}`}
+      aria-label={mode === 'login' ? `Sign in to ${clubName}` : `Create account for ${clubName}`}
     >
+      <div className="auth-timing-bar" aria-hidden="true">
+        <span className="auth-timing-seg is-am" />
+        <span className="auth-timing-seg is-pm" />
+        <span className="auth-timing-seg is-night" />
+      </div>
+
       <div className="panel-head auth-panel-head">
         <div className="auth-head-copy">
           <div className="auth-title-row">
-            <h2>
+            <h1>
               {isFirstSetup
                 ? `Set up ${clubName}`
                 : mode === 'login'
                   ? `Sign in to ${clubName}`
                   : `Join ${clubName}`}
-            </h2>
+            </h1>
             {isFirstSetup && <span className="status-tag is-week">Club Admin</span>}
           </div>
 
@@ -361,38 +380,26 @@ export function AuthPanel({
 
         {!isFirstSetup && (
           <div className="auth-header-controls">
-            <div className="seg-control" role="tablist" aria-label="Account mode">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === 'register'}
-                className={`seg-btn ${mode === 'register' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setMode('register');
-                  setError(null);
-                }}
-              >
-                Join Board
-              </button>
+            <div className="seg-control auth-mode-tabs" role="tablist" aria-label="Account mode">
               <button
                 type="button"
                 role="tab"
                 aria-selected={mode === 'login'}
                 className={`seg-btn ${mode === 'login' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setMode('login');
-                  setError(null);
-                }}
+                onClick={() => switchMode('login')}
               >
                 Sign In
               </button>
-            </div>
-
-            {onCancel && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>
-                Browse Board
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'register'}
+                className={`seg-btn ${mode === 'register' ? 'is-active' : ''}`}
+                onClick={() => switchMode('register')}
+              >
+                Create Account
               </button>
-            )}
+            </div>
           </div>
         )}
       </div>
@@ -449,8 +456,8 @@ export function AuthPanel({
       )}
 
       {mode === 'login' ? (
-        <form className="auth-form" onSubmit={handleLoginSubmit}>
-          <div className="form-row">
+        <form className="auth-form auth-login-form" onSubmit={handleLoginSubmit}>
+          <div className="auth-login-fields">
             <label className="field">
               <span>Username</span>
               <input
@@ -458,6 +465,8 @@ export function AuthPanel({
                 className="text-input"
                 placeholder="e.g. roger"
                 autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -488,25 +497,21 @@ export function AuthPanel({
             </p>
           )}
 
-          <div className="auth-actions">
-            <button type="submit" className="btn btn-primary" disabled={submitting}>
+          <div className="auth-login-actions">
+            <button type="submit" className="btn btn-primary auth-submit-btn" disabled={submitting}>
               {submitting ? 'Signing in…' : 'Sign In'}
             </button>
-            {onCancel && (
-              <button type="button" className="btn btn-ghost" onClick={onCancel}>
-                Browse Board
+
+            <div className="auth-login-switch">
+              <span>New to {clubName}?</span>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => switchMode('register')}
+              >
+                Create an account
               </button>
-            )}
-            <button
-              type="button"
-              className="link-btn auth-switch-link"
-              onClick={() => {
-                setMode('register');
-                setError(null);
-              }}
-            >
-              New here? Create an account
-            </button>
+            </div>
           </div>
         </form>
       ) : (
@@ -559,6 +564,8 @@ export function AuthPanel({
                     className={`text-input ${fieldErrors.username ? 'is-invalid' : ''}`}
                     placeholder="e.g. roger"
                     autoComplete="username"
+                    autoCapitalize="none"
+                    autoCorrect="off"
                     value={username}
                     onChange={(e) => {
                       setUsername(e.target.value);
@@ -718,19 +725,11 @@ export function AuthPanel({
                   <span>Next: Pick Starting Numbers</span>
                   <ArrowRightIcon size={15} />
                 </button>
-                {onCancel && !isFirstSetup && (
-                  <button type="button" className="btn btn-ghost" onClick={onCancel}>
-                    Browse Board
-                  </button>
-                )}
                 {!isFirstSetup && (
                   <button
                     type="button"
                     className="link-btn auth-switch-link"
-                    onClick={() => {
-                      setMode('login');
-                      setError(null);
-                    }}
+                    onClick={() => switchMode('login')}
                   >
                     Already a member? Sign In
                   </button>

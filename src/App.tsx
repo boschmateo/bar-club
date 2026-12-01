@@ -43,8 +43,17 @@ import {
   markGuestDismissedOnboarding,
   markWelcomeBannerPending,
 } from './lib/onboarding';
+import {
+  getDocumentTitle,
+  parseAppRoute,
+  readFromBoardHistoryState,
+  resolveScreen,
+  routeToPath,
+  shouldRedirectViewToAuth,
+} from './lib/routing';
+import type { AppRoute, AuthMode } from './lib/routing';
 import { Header } from './components/Header';
-import { AuthPanel } from './components/AuthPanel';
+import { AuthScreen } from './components/AuthScreen';
 import { WelcomeLaunchpad } from './components/WelcomeLaunchpad';
 import { SessionConsole } from './components/SessionConsole';
 import { MonthlyCalendar } from './components/MonthlyCalendar';
@@ -82,7 +91,13 @@ export function App() {
   const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [calendarScope, setCalendarScope] = useState<'member' | 'office'>('member');
-  const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
+  const [route, setRoute] = useState<AppRoute>(() => parseAppRoute(window.location.pathname));
+  const [cameFromBoard, setCameFromBoard] = useState<boolean>(() =>
+    readFromBoardHistoryState(window.history.state),
+  );
+  const [guestDismissed, setGuestDismissed] = useState<boolean>(() =>
+    hasGuestDismissedOnboarding(),
+  );
   const [welcomeVisible, setWelcomeVisible] = useState(false);
   const [timerStartSignal, setTimerStartSignal] = useState(0);
   const [toast, setToast] = useState<{
@@ -95,7 +110,45 @@ export function App() {
     year: todayDate.getFullYear(),
     monthIndex: todayDate.getMonth(),
   });
-  const initialHydratedRef = useRef(false);
+
+  const navigateToRoute = useCallback(
+    (
+      nextRoute: AppRoute,
+      options: { replace?: boolean; fromBoard?: boolean } = {},
+    ) => {
+      const nextPath = routeToPath(nextRoute);
+      const nextFromBoard = nextRoute.screen === 'auth' ? Boolean(options.fromBoard) : false;
+      const historyState = { fromBoard: nextFromBoard };
+      const currentPath = window.location.pathname;
+      const currentFromBoard = readFromBoardHistoryState(window.history.state);
+
+      if (options.replace) {
+        if (currentPath !== nextPath || currentFromBoard !== nextFromBoard) {
+          window.history.replaceState(historyState, '', nextPath);
+        }
+      } else if (currentPath !== nextPath) {
+        window.history.pushState(historyState, '', nextPath);
+      } else if (currentFromBoard !== nextFromBoard) {
+        window.history.replaceState(historyState, '', nextPath);
+      }
+
+      setRoute(nextRoute);
+      setCameFromBoard(nextFromBoard);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const onPopState = (event: PopStateEvent) => {
+      const parsed = parseAppRoute(window.location.pathname);
+      setRoute(parsed);
+      setCameFromBoard(
+        parsed.screen === 'auth' ? readFromBoardHistoryState(event.state) : false,
+      );
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const showToast = useCallback(
     (text: string, tone: SessionPeriod | 'emerald' | 'error' = 'emerald') => {
@@ -130,13 +183,6 @@ export function App() {
         return board.currentUser?.id ?? board.members[0]?.id ?? null;
       });
 
-      if (!initialHydratedRef.current) {
-        initialHydratedRef.current = true;
-        if (!board.currentUser && board.members.length > 0 && !hasGuestDismissedOnboarding()) {
-          setAuthMode('register');
-        }
-      }
-
       if (board.currentUser) {
         const hasPendingWelcome = isWelcomeBannerPending(board.currentUser.id);
         if (hasPendingWelcome) {
@@ -161,16 +207,50 @@ export function App() {
   }, [hydrate]);
 
   useEffect(() => {
-    if (state?.clubName) {
-      document.title = `${state.clubName} — Office Daily Board`;
-    }
-  }, [state?.clubName]);
-
-  useEffect(() => {
     const onFocus = () => void hydrate();
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [hydrate]);
+
+  const resolvedScreen = useMemo(() => {
+    if (!state) return null;
+    return resolveScreen({
+      route,
+      isAuthenticated: Boolean(state.currentUser),
+      memberCount: state.members.length,
+      guestDismissedOnboarding: guestDismissed,
+    });
+  }, [state, route, guestDismissed]);
+
+  useEffect(() => {
+    if (!resolvedScreen) return;
+    const currentPath = window.location.pathname;
+    if (currentPath !== resolvedScreen.canonicalPath) {
+      const nextFromBoard = resolvedScreen.screen === 'auth' ? cameFromBoard : false;
+      window.history.replaceState(
+        { fromBoard: nextFromBoard },
+        '',
+        resolvedScreen.canonicalPath,
+      );
+      setRoute(parseAppRoute(resolvedScreen.canonicalPath));
+      if (resolvedScreen.screen !== 'auth') {
+        setCameFromBoard(false);
+      }
+    }
+  }, [resolvedScreen, cameFromBoard]);
+
+  useEffect(() => {
+    if (state && shouldRedirectViewToAuth(activeView, Boolean(state.currentUser))) {
+      setActiveView('board');
+      navigateToRoute({ screen: 'auth', mode: 'login' }, { replace: true, fromBoard: true });
+    }
+  }, [state, activeView, navigateToRoute]);
+
+  useEffect(() => {
+    if (state?.clubName && resolvedScreen) {
+      document.title = getDocumentTitle(state.clubName, resolvedScreen);
+    }
+  }, [state?.clubName, resolvedScreen]);
 
   const handleSelectDate = useCallback((dateKey: string) => {
     setSelectedDate(dateKey);
@@ -386,24 +466,30 @@ export function App() {
     [state, selectedDate, persistOwnDayLog, showToast],
   );
 
-  const handleLogin = useCallback(async (username: string, password: string) => {
-    const board = await loginAccount({ username, password });
-    markGuestDismissedOnboarding();
-    setState(board);
-    setFocusedMemberId(board.currentUser?.id ?? board.members[0]?.id ?? null);
-    setCalendarScope('member');
-    setAuthMode(null);
-    if (
-      board.currentUser &&
-      isWelcomeBannerPending(board.currentUser.id) &&
-      !hasUserLoggedAnyExercise(board.logs[board.currentUser.id])
-    ) {
-      setWelcomeVisible(true);
-    } else {
-      setWelcomeVisible(false);
-    }
-    setSyncStatus('saved');
-  }, []);
+  const handleLogin = useCallback(
+    async (username: string, password: string) => {
+      const board = await loginAccount({ username, password });
+      markGuestDismissedOnboarding();
+      setGuestDismissed(true);
+      setState(board);
+      setFocusedMemberId(board.currentUser?.id ?? board.members[0]?.id ?? null);
+      setCalendarScope('member');
+      setActiveView('board');
+      navigateToRoute({ screen: 'app' }, { replace: true });
+      if (
+        board.currentUser &&
+        isWelcomeBannerPending(board.currentUser.id) &&
+        !hasUserLoggedAnyExercise(board.logs[board.currentUser.id])
+      ) {
+        setWelcomeVisible(true);
+      } else {
+        setWelcomeVisible(false);
+      }
+      setSyncStatus('saved');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    },
+    [navigateToRoute],
+  );
 
   const handleRegister = useCallback(
     async (input: {
@@ -417,6 +503,7 @@ export function App() {
     }) => {
       const board = await registerAccount(input);
       markGuestDismissedOnboarding();
+      setGuestDismissed(true);
       if (board.currentUser) {
         markWelcomeBannerPending(board.currentUser.id);
         setWelcomeVisible(true);
@@ -426,31 +513,73 @@ export function App() {
       setCalendarScope('member');
       setSelectedDate(todayKey);
       setActiveView('board');
-      setAuthMode(null);
+      navigateToRoute({ screen: 'app' }, { replace: true });
       setSyncStatus('saved');
+      window.scrollTo({ top: 0, behavior: 'auto' });
     },
-    [todayKey],
+    [todayKey, navigateToRoute],
   );
 
   const handleLogout = useCallback(async () => {
     const board = await logoutAccount();
     markGuestDismissedOnboarding();
+    setGuestDismissed(true);
     setState(board);
-    setAuthMode(null);
+    setActiveView('board');
+    navigateToRoute({ screen: 'app' }, { replace: true });
     setWelcomeVisible(false);
     setSyncStatus('saved');
-  }, []);
+  }, [navigateToRoute]);
 
-  const handleDismissGuestOnboarding = useCallback(() => {
+  const handleBrowseBoard = useCallback(() => {
     markGuestDismissedOnboarding();
-    setAuthMode(null);
-  }, []);
-
-  const handleOpenAuth = useCallback((mode: 'login' | 'register') => {
+    setGuestDismissed(true);
     setActiveView('board');
-    setAuthMode(mode);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+    navigateToRoute({ screen: 'app' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [navigateToRoute]);
+
+  const handleOpenAuth = useCallback(
+    (mode: AuthMode) => {
+      navigateToRoute({ screen: 'auth', mode }, { fromBoard: true });
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    },
+    [navigateToRoute],
+  );
+
+  const handleChangeAuthMode = useCallback(
+    (mode: AuthMode) => {
+      navigateToRoute({ screen: 'auth', mode }, { fromBoard: cameFromBoard });
+    },
+    [navigateToRoute, cameFromBoard],
+  );
+
+  const handleChangeView = useCallback(
+    (view: AppView) => {
+      triggerHaptic('tap');
+      if (shouldRedirectViewToAuth(view, Boolean(state?.currentUser))) {
+        handleOpenAuth('login');
+        return;
+      }
+      setActiveView(view);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [state?.currentUser, handleOpenAuth],
+  );
+
+  const handleOpenReminders = useCallback(() => {
+    triggerHaptic('tap');
+    if (!state?.currentUser) {
+      handleOpenAuth('login');
+      return;
+    }
+    setActiveView('account');
+    window.setTimeout(() => {
+      document
+        .getElementById('push-reminders')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+  }, [state?.currentUser, handleOpenAuth]);
 
   const handleDismissWelcome = useCallback(() => {
     if (state?.currentUser) {
@@ -538,22 +667,6 @@ export function App() {
     setSyncStatus('saved');
   }, []);
 
-  const handleChangeView = useCallback((view: AppView) => {
-    triggerHaptic('tap');
-    setActiveView(view);
-    setAuthMode(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  const handleOpenReminders = useCallback(() => {
-    triggerHaptic('tap');
-    setActiveView('account');
-    setAuthMode(null);
-    window.setTimeout(() => {
-      document.getElementById('push-reminders')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 80);
-  }, []);
-
   const handleInspectFromSideRail = useCallback(
     (memberId: string) => {
       triggerHaptic('tap');
@@ -585,11 +698,11 @@ export function App() {
     return computeTeamTotals(state, todayKey, 'all');
   }, [state, todayKey]);
 
-  if (!state || !allTimeTotals) {
+  if (!state || !allTimeTotals || !resolvedScreen) {
     return (
-      <div className="app-shell">
-        <div className="loading-shell" role="status" aria-label="Loading SPBarOffice">
-          {loadError ? (
+      <div className={`app-shell ${route.screen === 'auth' ? 'is-auth-screen' : ''}`}>
+        {loadError ? (
+          <div className="loading-shell" role="status" aria-label="Connection error">
             <div className="panel" style={{ padding: 24 }}>
               <h1>Could not connect to SPBarOffice server</h1>
               <p className="panel-sub">{loadError}</p>
@@ -603,16 +716,48 @@ export function App() {
                 </button>
               </div>
             </div>
-          ) : (
-            <>
-              <div className="skeleton-bar" />
-              <div className="skeleton-grid">
-                <div className="skeleton-block" />
-                <div className="skeleton-block" />
-              </div>
-            </>
-          )}
-        </div>
+          </div>
+        ) : route.screen === 'auth' ? (
+          <div
+            className={`auth-loading-shell ${route.mode === 'register' ? 'is-onboarding' : 'is-signin'}`}
+            role="status"
+            aria-label="Loading SPBarOffice"
+          >
+            <div className="auth-loading-brand" />
+            <div className="auth-loading-card" />
+          </div>
+        ) : (
+          <div className="loading-shell" role="status" aria-label="Loading SPBarOffice">
+            <div className="skeleton-bar" />
+            <div className="skeleton-grid">
+              <div className="skeleton-block" />
+              <div className="skeleton-block" />
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (resolvedScreen.screen === 'auth') {
+    return (
+      <div className="app-shell is-auth-screen">
+        <AuthScreen
+          clubName={state.clubName}
+          mode={resolvedScreen.authMode}
+          isFirstSetup={resolvedScreen.isFirstSetup}
+          canBrowseBoard={resolvedScreen.canBrowseBoard}
+          cameFromBoard={cameFromBoard}
+          requiresInviteCode={Boolean(state.settings.hasInviteCode)}
+          exercises={state.exercises}
+          members={state.members}
+          settings={state.settings}
+          todayKey={todayKey}
+          onChangeMode={handleChangeAuthMode}
+          onLogin={handleLogin}
+          onRegister={handleRegister}
+          onBrowseBoard={handleBrowseBoard}
+        />
       </div>
     );
   }
@@ -626,8 +771,6 @@ export function App() {
   const ownDayLog = currentUser
     ? getDayLog(state.logs, currentUser.id, selectedDate)
     : createEmptyDayLog();
-
-  const needsFirstSetup = state.members.length === 0;
   const preferredPeriod = getPreferredPeriodForHour(new Date().getHours());
 
   return (
@@ -650,26 +793,8 @@ export function App() {
       />
 
       <main className="main-container">
-        {(needsFirstSetup || authMode !== null) && !currentUser && activeView !== 'account' && (
-          <div className={needsFirstSetup ? 'auth-center-wrap' : 'onboarding-banner-wrap'}>
-            <AuthPanel
-              clubName={state.clubName}
-              isFirstSetup={needsFirstSetup}
-              requiresInviteCode={Boolean(state.settings.hasInviteCode)}
-              exercises={state.exercises}
-              members={state.members}
-              settings={state.settings}
-              todayKey={todayKey}
-              defaultMode={needsFirstSetup ? 'register' : (authMode ?? 'register')}
-              onLogin={handleLogin}
-              onRegister={handleRegister}
-              onCancel={needsFirstSetup ? undefined : handleDismissGuestOnboarding}
-            />
-          </div>
-        )}
-
         <div key={activeView} className="view-stage">
-          {activeView === 'board' && !needsFirstSetup && (
+          {activeView === 'board' && (
             <div className="board-grid">
               <div className="board-primary">
                 {welcomeVisible && currentUser && (
@@ -748,6 +873,7 @@ export function App() {
                 setCalendarScope('member');
                 handleChangeView('board');
               }}
+              onOpenAuth={handleOpenAuth}
             />
           )}
 
@@ -764,12 +890,11 @@ export function App() {
             />
           )}
 
-          {activeView === 'account' && (
+          {activeView === 'account' && currentUser && (
             <AccountSettingsView
               state={state}
+              currentUser={currentUser}
               todayKey={todayKey}
-              onLogin={handleLogin}
-              onRegister={handleRegister}
               onLogout={handleLogout}
               onUpdateProfile={handleUpdateProfile}
               onUpdateSettings={handleUpdateSettings}
@@ -780,11 +905,6 @@ export function App() {
               }}
               onAdminDeleteUser={handleAdminDeleteUser}
               onExportJson={exportBoardData}
-              onBrowseBoard={() => {
-                markGuestDismissedOnboarding();
-                setAuthMode(null);
-                handleChangeView('board');
-              }}
             />
           )}
         </div>

@@ -245,4 +245,33 @@ describe('Bar Club v3 SQLite + Custom Baselines + Weekly Progression + 3 Slots',
       }
     }
   });
+
+  it('serves SPA index.html fallback for direct /login and /join routes', async () => {
+    const tmpStatic = fs.mkdtempSync(path.join(os.tmpdir(), 'bar-club-static-'));
+    fs.writeFileSync(
+      path.join(tmpStatic, 'index.html'),
+      '<!doctype html><html><body><div id="root">SPBarOffice</div></body></html>',
+      'utf8',
+    );
+
+    const db = new BarClubDb(':memory:');
+    const server = createAppServer(db, { staticDir: tmpStatic });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    cleanup = async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      db.close();
+      fs.rmSync(tmpStatic, { recursive: true, force: true });
+    };
+
+    for (const routePath of ['/', '/login', '/join']) {
+      const res = await fetch(`${baseUrl}${routePath}`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/html');
+      const html = await res.text();
+      expect(html).toContain('SPBarOffice');
+    }
+  });
 });

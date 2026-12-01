@@ -16,23 +16,13 @@ import {
   getInitials,
   getUserExerciseTarget,
 } from '../lib/stats';
-import { AuthPanel } from './AuthPanel';
 import { RemindersCard } from './RemindersCard';
 import { DownloadIcon, PlusIcon, TrashIcon } from './Icons';
 
 interface AccountSettingsViewProps {
   state: AppState;
+  currentUser: Member;
   todayKey: string;
-  onLogin: (username: string, password: string) => Promise<void>;
-  onRegister: (input: {
-    username: string;
-    password: string;
-    name: string;
-    role: string;
-    color: string;
-    inviteCode?: string;
-    baselines: Record<string, number>;
-  }) => Promise<void>;
   onLogout: () => Promise<void>;
   onUpdateProfile: (patch: {
     name?: string;
@@ -61,14 +51,12 @@ interface AccountSettingsViewProps {
   onAdminResetPassword: (userId: string, newPassword: string) => Promise<void>;
   onAdminDeleteUser: (userId: string) => Promise<void>;
   onExportJson: () => Promise<unknown>;
-  onBrowseBoard: () => void;
 }
 
 export function AccountSettingsView({
   state,
+  currentUser: me,
   todayKey,
-  onLogin,
-  onRegister,
   onLogout,
   onUpdateProfile,
   onUpdateSettings,
@@ -77,18 +65,16 @@ export function AccountSettingsView({
   onAdminResetPassword,
   onAdminDeleteUser,
   onExportJson,
-  onBrowseBoard,
 }: AccountSettingsViewProps) {
-  const me = state.currentUser;
   const activeExercises = getActiveExercises(state.exercises);
 
-  const [name, setName] = useState(me?.name ?? '');
-  const [role, setRole] = useState(me?.role ?? '');
-  const [color, setColor] = useState(me?.color ?? MEMBER_PALETTE[0]);
+  const [name, setName] = useState(me.name);
+  const [role, setRole] = useState(me.role);
+  const [color, setColor] = useState(me.color || MEMBER_PALETTE[0]);
   const [baselines, setBaselines] = useState<Record<string, number>>(() => {
     const map: Record<string, number> = {};
     for (const ex of state.exercises) {
-      map[ex.id] = me?.targets?.[ex.id]?.baseline ?? ex.defaultBaseline;
+      map[ex.id] = me.targets?.[ex.id]?.baseline ?? ex.defaultBaseline;
     }
     return map;
   });
@@ -112,7 +98,6 @@ export function AccountSettingsView({
   const [adminMsg, setAdminMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
-    if (!me) return;
     setBaselines((prev) => {
       const next = { ...prev };
       for (const ex of state.exercises) {
@@ -123,26 +108,6 @@ export function AccountSettingsView({
       return next;
     });
   }, [me, state.exercises]);
-
-  if (!me) {
-    return (
-      <div className="auth-center-wrap">
-        <AuthPanel
-          clubName={state.clubName}
-          isFirstSetup={state.members.length === 0}
-          requiresInviteCode={Boolean(state.settings.hasInviteCode)}
-          exercises={state.exercises}
-          members={state.members}
-          settings={state.settings}
-          todayKey={todayKey}
-          defaultMode="register"
-          onLogin={onLogin}
-          onRegister={onRegister}
-          onCancel={state.members.length > 0 ? onBrowseBoard : undefined}
-        />
-      </div>
-    );
-  }
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
