@@ -1,17 +1,26 @@
 import { useEffect, useMemo, useState } from 'react';
 import type {
   AppState,
+  BadgeCategory,
+  BadgeDefinition,
+  BadgeIconKind,
+  BadgeMaterial,
+  BadgeRule,
+  BadgeShape,
   ClubSettings,
   ExerciseDefinition,
   ExerciseIconKind,
   ExerciseUnit,
   Member,
+  PhysicalBadgeStatus,
   ProgressionAction,
   SessionPeriod,
   SessionWindows,
+  UserBadge,
 } from '../types';
 import { MEMBER_PALETTE } from '../types';
 import { ApiError, getClientTimezone } from '../lib/api';
+import { formatEdition, getMemberUnlockedBadgeMap } from '../lib/badges';
 import {
   DEFAULT_CLUB_TIMEZONE,
   DEFAULT_SESSION_WINDOWS,
@@ -35,6 +44,8 @@ import {
   getVisibleExercisesForUser,
   resolveHoldLastTarget,
 } from '../lib/stats';
+import { AdminBadgeStudio } from './AdminBadgeStudio';
+import { BadgeCoin2D } from './BadgeCoin2D';
 import { ExerciseIconPicker } from './ExerciseIconPicker';
 import { RemindersCard } from './RemindersCard';
 import {
@@ -96,6 +107,37 @@ interface AccountSettingsViewProps {
   onAdminResetPassword: (userId: string, newPassword: string) => Promise<void>;
   onAdminDeleteUser: (userId: string) => Promise<void>;
   onExportJson: () => Promise<unknown>;
+  onCreateBadge: (payload: {
+    name: string;
+    description: string;
+    category?: BadgeCategory;
+    shape?: BadgeShape;
+    material?: BadgeMaterial;
+    icon?: BadgeIconKind;
+    rule: BadgeRule;
+    isPhysical?: boolean;
+    backfillExisting?: boolean;
+  }) => Promise<number>;
+  onUpdateBadge: (
+    badgeId: string,
+    patch: { isPhysical?: boolean; active?: boolean },
+  ) => Promise<void>;
+  onGrantBadge: (
+    badgeId: string,
+    payload: { userId: string; dedication?: string; physicalStatus?: PhysicalBadgeStatus },
+  ) => Promise<void>;
+  onUpdateBadgePhysicalStatus: (
+    userId: string,
+    badgeId: string,
+    status: PhysicalBadgeStatus,
+  ) => Promise<void>;
+  onInspectBadge: (
+    badge: BadgeDefinition,
+    owner: Member,
+    award: UserBadge | null,
+    stlPreview?: boolean,
+  ) => void;
+  onOpenTrophyCase: () => void;
 }
 
 const REQUIRED_QUICK_OPTIONS = [1, 2, 3, 4, 5] as const;
@@ -170,7 +212,28 @@ export function AccountSettingsView({
   onAdminResetPassword,
   onAdminDeleteUser,
   onExportJson,
+  onCreateBadge,
+  onUpdateBadge,
+  onGrantBadge,
+  onUpdateBadgePhysicalStatus,
+  onInspectBadge,
+  onOpenTrophyCase,
 }: AccountSettingsViewProps) {
+  const myUnlockedMap = useMemo(
+    () => getMemberUnlockedBadgeMap(state.userBadges, me.id),
+    [state.userBadges, me.id],
+  );
+  const myUnlockedPairs = useMemo(() => {
+    const defs = state.badges ?? [];
+    return defs
+      .map((badge) => ({ badge, award: myUnlockedMap.get(badge.id) ?? null }))
+      .filter((p): p is { badge: BadgeDefinition; award: UserBadge } => p.award !== null)
+      .sort((a, b) => {
+        const aPin = me.pinnedBadgeId === a.badge.id ? 1 : 0;
+        const bPin = me.pinnedBadgeId === b.badge.id ? 1 : 0;
+        return bPin - aPin || b.award.unlockedAt.localeCompare(a.award.unlockedAt);
+      });
+  }, [state.badges, myUnlockedMap, me.pinnedBadgeId]);
   const activeExercises = getActiveExercises(state.exercises);
   const archivedExercises = state.exercises.filter((e) => !e.active);
   const configuredRequired =
@@ -1163,8 +1226,48 @@ export function AccountSettingsView({
         )}
       </section>
 
-      {/* Right column: Reminders, Workouts, Club Rules, Roster */}
+      {/* Right column: My Badges, Reminders, Workouts, Club Rules, Badge Studio, Roster */}
       <div className="settings-stack">
+        <section className="panel my-trophies-card">
+          <div className="panel-head">
+            <div>
+              <h2>My 3D Trophy Case</h2>
+              <p className="panel-sub">
+                {myUnlockedPairs.length} unlocked of {(state.badges ?? []).filter((b) => b.active).length} club badges. Tap any coin to spin in 3D or pin it next to your name.
+              </p>
+            </div>
+            <button type="button" className="btn btn-ghost btn-xs" onClick={onOpenTrophyCase}>
+              Full Case →
+            </button>
+          </div>
+
+          {myUnlockedPairs.length === 0 ? (
+            <p className="field-help">
+              Complete your first session on the board to unlock your first 3D badge.
+            </p>
+          ) : (
+            <div className="my-trophies-strip">
+              {myUnlockedPairs.slice(0, 6).map(({ badge, award }) => (
+                <button
+                  key={badge.id}
+                  type="button"
+                  className={`mini-trophy-pill ${me.pinnedBadgeId === badge.id ? 'is-pinned' : ''}`}
+                  onClick={() => onInspectBadge(badge, me, award)}
+                >
+                  <BadgeCoin2D
+                    shape={badge.shape}
+                    material={badge.material}
+                    icon={badge.icon}
+                    size={38}
+                  />
+                  <span className="mini-trophy-name">{badge.name}</span>
+                  <span className="mini-trophy-ed">{formatEdition(award.editionNumber)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
         <RemindersCard
           sessionWindows={state.settings.sessionWindows}
           clubTimezone={state.settings.clubTimezone}
@@ -1886,6 +1989,18 @@ export function AccountSettingsView({
             )}
           </form>
         </section>
+
+        {me.isAdmin && (
+          <AdminBadgeStudio
+            state={state}
+            todayKey={todayKey}
+            onCreateBadge={onCreateBadge}
+            onUpdateBadge={onUpdateBadge}
+            onGrantBadge={onGrantBadge}
+            onUpdatePhysicalStatus={onUpdateBadgePhysicalStatus}
+            onInspectBadge={onInspectBadge}
+          />
+        )}
 
         <section className="panel">
           <div className="panel-head">

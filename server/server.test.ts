@@ -1788,4 +1788,302 @@ describe('Bar Club v3 SQLite + Custom Baselines + Weekly Progression + 3 Slots',
       }
     }
   });
+
+  it('IDEA-008: unlocks badges permanently on session logs, supports pinning, Admin Badge Studio, manual 3D-print grants & physical status tracking', async () => {
+    // 2026-12-01 12:50 Europe/Madrid (UTC+1 -> 11:50Z): AM block open (10 min before 13:00 lock -> BeReal Clutch!)
+    const fixedNow = new Date('2026-12-01T11:50:00.000Z');
+    const { db, baseUrl, close } = await startTestServer({ now: () => fixedNow });
+    const api = async (
+      route: string,
+      opts: { method?: string; cookie?: string; body?: unknown } = {},
+    ) => {
+      const res = await fetch(`${baseUrl}${route}`, {
+        method: opts.method ?? 'GET',
+        headers: {
+          ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(opts.cookie ? { Cookie: opts.cookie } : {}),
+        },
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+      });
+      const data = await res.json();
+      return { res, status: res.status, data };
+    };
+
+    try {
+      // Register Admin (first user) and regular member
+      const adminReg = await api('/api/auth/register', {
+        method: 'POST',
+        body: {
+          username: 'admin_ru',
+          password: 'password123',
+          name: 'Ru Admin',
+          role: 'Data Eng',
+          color: '#1D5CE0',
+        },
+      });
+      expect(adminReg.status).toBe(201);
+      const adminCookie = extractCookie(adminReg.res);
+      const adminBoard = adminReg.data as {
+        currentUser: { id: string };
+        badges: Array<{ id: string; isPhysical: boolean }>;
+        userBadges: Array<{ userId: string; badgeId: string }>;
+      };
+
+      // Verify core physical 3D-print editions are seeded out of the box
+      const physicalIds = adminBoard.badges.filter((b) => b.isPhysical).map((b) => b.id);
+      expect(physicalIds).toEqual(
+        expect.arrayContaining(['iron_month', 'sweep_10', 'century_club', 'founding_bar']),
+      );
+
+      const memberReg = await api('/api/auth/register', {
+        method: 'POST',
+        body: {
+          username: 'alex_m',
+          password: 'password123',
+          name: 'Alex',
+          role: 'Design',
+          color: '#147D55',
+        },
+      });
+      expect(memberReg.status).toBe(201);
+      const memberCookie = extractCookie(memberReg.res);
+      const memberId = (memberReg.data as { currentUser: { id: string } }).currentUser.id;
+
+      // Logging first AM session unlocks `first_set` immediately in the response!
+      const logRes = await api('/api/logs/2026-12-01/am', {
+        method: 'PUT',
+        cookie: memberCookie,
+        body: { pull_ups: true, dead_hang: true, push_ups: true },
+      });
+      expect(logRes.status).toBe(200);
+      const newlyUnlocked = (
+        logRes.data as { newlyUnlockedBadges: Array<{ badgeId: string; editionNumber: number }> }
+      ).newlyUnlockedBadges;
+      expect(newlyUnlocked.some((b) => b.badgeId === 'first_set')).toBe(true);
+      expect(newlyUnlocked.find((b) => b.badgeId === 'first_set')?.editionNumber).toBe(1);
+
+      // Unchecking exercises must NEVER revoke an already-unlocked badge
+      const uncheckRes = await api('/api/logs/2026-12-01/am', {
+        method: 'PUT',
+        cookie: memberCookie,
+        body: { pull_ups: false, dead_hang: false, push_ups: false },
+      });
+      expect(uncheckRes.status).toBe(200);
+      expect(db.listUserBadges(memberId).some((b) => b.badgeId === 'first_set')).toBe(true);
+
+      // Member can pin an owned badge, but cannot pin an unowned badge
+      const badPin = await api('/api/badges/pin', {
+        method: 'PATCH',
+        cookie: memberCookie,
+        body: { badgeId: 'iron_month' },
+      });
+      expect(badPin.status).toBe(400);
+
+      const goodPin = await api('/api/badges/pin', {
+        method: 'PATCH',
+        cookie: memberCookie,
+        body: { badgeId: 'first_set' },
+      });
+      expect(goodPin.status).toBe(200);
+      expect(
+        (goodPin.data as { currentUser: { pinnedBadgeId: string } }).currentUser.pinnedBadgeId,
+      ).toBe('first_set');
+
+      // Non-admin is blocked from creating or granting badges
+      const nonAdminCreate = await api('/api/badges', {
+        method: 'POST',
+        cookie: memberCookie,
+        body: { name: 'Hack Badge', description: 'Nope', rule: { type: 'manual' } },
+      });
+      expect(nonAdminCreate.status).toBe(403);
+
+      // Admin grants manual 3D-printed Founding Bar with engraved dedication -> enters print queue
+      const grantRes = await api('/api/badges/founding_bar/grant', {
+        method: 'POST',
+        cookie: adminCookie,
+        body: {
+          userId: memberId,
+          dedication: 'First crew on the office bar!',
+          physicalStatus: 'queued',
+        },
+      });
+      expect(grantRes.status).toBe(200);
+      const granted = (
+        grantRes.data as {
+          awarded: { editionNumber: number; dedication: string; physicalStatus: string };
+        }
+      ).awarded;
+      expect(granted.editionNumber).toBe(1);
+      expect(granted.dedication).toBe('First crew on the office bar!');
+      expect(granted.physicalStatus).toBe('queued');
+
+      // Admin advances physical print queue: queued -> handed_over
+      const printedRes = await api(
+        `/api/admin/user-badges/${encodeURIComponent(memberId)}/founding_bar/physical`,
+        {
+          method: 'PATCH',
+          cookie: adminCookie,
+          body: { status: 'handed_over' },
+        },
+      );
+      expect(printedRes.status).toBe(200);
+      const afterHandover = db.listUserBadges(memberId).find((b) => b.badgeId === 'founding_bar');
+      expect(afterHandover?.physicalStatus).toBe('handed_over');
+
+      // Re-log Alex's session so custom backfill test matches
+      await api('/api/logs/2026-12-01/am', {
+        method: 'PUT',
+        cookie: memberCookie,
+        body: { pull_ups: true, dead_hang: true, push_ups: true },
+      });
+
+      // Admin creates a custom date-range sprint badge with retroactive backfill enabled
+      const customRes = await api('/api/badges', {
+        method: 'POST',
+        cookie: adminCookie,
+        body: {
+          name: 'Dec 1 Opener',
+          description: 'Log 1 set on December 1',
+          shape: 'squircle',
+          material: 'enamel_pm',
+          icon: 'bolt',
+          isPhysical: true,
+          backfillExisting: true,
+          rule: { type: 'date_range_sessions', startDate: '2026-12-01', endDate: '2026-12-01', min: 1 },
+        },
+      });
+      expect(customRes.status).toBe(201);
+      const customPayload = customRes.data as {
+        createdBadge: { id: string; source: string; isPhysical: boolean };
+        newlyAwardedCount: number;
+      };
+      expect(customPayload.createdBadge.source).toBe('custom');
+      expect(customPayload.createdBadge.isPhysical).toBe(true);
+      expect(customPayload.newlyAwardedCount).toBe(1);
+      const backfilled = db
+        .listUserBadges(memberId)
+        .find((b) => b.badgeId === customPayload.createdBadge.id);
+      expect(backfilled?.physicalStatus).toBe('queued');
+    } finally {
+      await close();
+    }
+  });
+
+  it('IDEA-008: chronologically backfills earned badges & fair edition numbers (#01 before #02) on migration', () => {
+    const tmpFile = path.join(
+      os.tmpdir(),
+      `bar-club-badges-backfill-${Date.now()}-${Math.random().toString(16).slice(2)}.sqlite`,
+    );
+    try {
+      const raw = new DatabaseSync(tmpFile);
+      raw.exec(`
+        CREATE TABLE club_settings (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          club_name TEXT NOT NULL,
+          schedule TEXT NOT NULL,
+          streak_rule TEXT NOT NULL,
+          required_exercises_per_session INTEGER NOT NULL,
+          weekly_progression_min_days INTEGER NOT NULL,
+          club_timezone TEXT NOT NULL,
+          am_start TEXT NOT NULL,
+          am_end TEXT NOT NULL,
+          pm_start TEXT NOT NULL,
+          pm_end TEXT NOT NULL,
+          night_start TEXT NOT NULL,
+          night_end TEXT NOT NULL,
+          pull_ups_target INTEGER NOT NULL,
+          hang_seconds_target INTEGER NOT NULL,
+          push_ups_target INTEGER NOT NULL,
+          invite_code TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE users (
+          id TEXT PRIMARY KEY,
+          username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          display_name TEXT NOT NULL,
+          role TEXT NOT NULL,
+          color TEXT NOT NULL,
+          password_hash TEXT NOT NULL,
+          is_admin INTEGER NOT NULL,
+          joined_at TEXT NOT NULL,
+          hidden_exercise_ids TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE exercises (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          unit TEXT NOT NULL,
+          default_baseline INTEGER NOT NULL,
+          weekly_increment INTEGER NOT NULL,
+          icon TEXT NOT NULL,
+          sort_order INTEGER NOT NULL,
+          active INTEGER NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE user_exercise_targets (
+          user_id TEXT NOT NULL,
+          exercise_id TEXT NOT NULL,
+          baseline INTEGER NOT NULL,
+          started_at TEXT NOT NULL,
+          current_level INTEGER NOT NULL DEFAULT 0,
+          earned_increment INTEGER NOT NULL DEFAULT 0,
+          hold_progression INTEGER NOT NULL DEFAULT 0,
+          last_evaluated_week TEXT NOT NULL DEFAULT '',
+          last_leveled_up_week TEXT,
+          PRIMARY KEY (user_id, exercise_id)
+        );
+        CREATE TABLE exercise_logs (
+          user_id TEXT NOT NULL,
+          date_key TEXT NOT NULL,
+          slot TEXT NOT NULL,
+          exercise_id TEXT NOT NULL,
+          completed INTEGER NOT NULL DEFAULT 1,
+          target_value INTEGER NOT NULL,
+          completed_at TEXT NOT NULL,
+          PRIMARY KEY (user_id, date_key, slot, exercise_id)
+        );
+        INSERT INTO club_settings VALUES (
+          1, 'SPBarOffice', 'weekdays', 'full', 3, 3, 'Europe/Madrid',
+          '06:00', '13:00', '13:00', '19:00', '19:00', '24:00',
+          5, 60, 10, '', '2026-11-01T10:00:00Z'
+        );
+        INSERT INTO users VALUES
+          ('u_early', 'early', 'Early', 'Ops', '#1D5CE0', 'scrypt$00$00', 1, '2026-11-01', '[]', '2026-11-01T10:00:00Z'),
+          ('u_later', 'later', 'Later', 'Eng', '#147D55', 'scrypt$00$00', 0, '2026-11-01', '[]', '2026-11-01T10:00:00Z');
+        INSERT INTO exercises VALUES
+          ('pull_ups', 'Pull-ups', 'reps', 5, 1, 'pullup', 0, 1, '2026-11-01T10:00:00Z'),
+          ('dead_hang', 'Dead Hang', 'seconds', 60, 5, 'hang', 1, 1, '2026-11-01T10:00:00Z'),
+          ('push_ups', 'Push-ups', 'reps', 10, 1, 'pushup', 2, 1, '2026-11-01T10:00:00Z');
+        INSERT INTO user_exercise_targets VALUES
+          ('u_early', 'pull_ups', 5, '2026-11-01', 2, 2, 0, '2026-11-30', '2026-11-23'),
+          ('u_later', 'pull_ups', 5, '2026-11-01', 0, 0, 0, '2026-11-30', NULL);
+        -- u_early completes first session on Nov 10; u_later completes first session on Nov 15
+        INSERT INTO exercise_logs VALUES
+          ('u_early', '2026-11-10', 'am', 'pull_ups', 1, 5, '2026-11-10T09:00:00Z'),
+          ('u_early', '2026-11-10', 'am', 'dead_hang', 1, 60, '2026-11-10T09:00:00Z'),
+          ('u_early', '2026-11-10', 'am', 'push_ups', 1, 10, '2026-11-10T09:00:00Z'),
+          ('u_later', '2026-11-15', 'am', 'pull_ups', 1, 5, '2026-11-15T09:00:00Z'),
+          ('u_later', '2026-11-15', 'am', 'dead_hang', 1, 60, '2026-11-15T09:00:00Z'),
+          ('u_later', '2026-11-15', 'am', 'push_ups', 1, 10, '2026-11-15T09:00:00Z');
+      `);
+      raw.close();
+
+      const now = new Date('2026-12-01T10:00:00Z');
+      const db = new BarClubDb(tmpFile, { now: () => now });
+      const earlyBadges = db.listUserBadges('u_early');
+      const laterBadges = db.listUserBadges('u_later');
+
+      // Chronological edition serials: Early gets #01, Later gets #02!
+      expect(earlyBadges.find((b) => b.badgeId === 'first_set')?.editionNumber).toBe(1);
+      expect(laterBadges.find((b) => b.badgeId === 'first_set')?.editionNumber).toBe(2);
+      // IDEA-007 progression badge backfilled for u_early (current_level = 2 >= 1)
+      expect(earlyBadges.some((b) => b.badgeId === 'first_level_up')).toBe(true);
+      expect(laterBadges.some((b) => b.badgeId === 'first_level_up')).toBe(false);
+      db.close();
+    } finally {
+      for (const f of [tmpFile, `${tmpFile}-wal`, `${tmpFile}-shm`]) {
+        if (fs.existsSync(f)) fs.unlinkSync(f);
+      }
+    }
+  });
 });

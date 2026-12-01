@@ -1,6 +1,7 @@
 import type { AppState, MemberStats, SessionPeriod, TeamTotals } from '../types';
 import { SESSION_PERIODS } from '../types';
 import { formatShortDate } from '../lib/dates';
+import { getMemberPinnedBadge } from '../lib/badges';
 import {
   formatExerciseTotal,
   getActiveExercises,
@@ -9,6 +10,7 @@ import {
   getSlotStatus,
   isSessionComplete,
 } from '../lib/stats';
+import { BadgeCoin2D } from './BadgeCoin2D';
 import { CheckIcon, ExerciseGlyph, FlameIcon } from './Icons';
 
 interface SideRailProps {
@@ -73,6 +75,7 @@ export function SideRail({
           {rankedStats.map((item) => {
             const day = getDayLog(state.logs, item.member.id, selectedDate);
             const isActive = item.member.id === activeMemberId;
+            const pinned = getMemberPinnedBadge(item.member, state.badges, state.userBadges);
 
             return (
               <li key={item.member.id}>
@@ -92,6 +95,19 @@ export function SideRail({
                     <span className="rollcall-name">
                       {item.member.name}
                       {isActive && <span className="you-tag">You</span>}
+                      {pinned && (
+                        <span
+                          className="rail-pinned-crest"
+                          title={`Pinned badge: ${pinned.badge.name}`}
+                        >
+                          <BadgeCoin2D
+                            shape={pinned.badge.shape}
+                            material={pinned.badge.material}
+                            icon={pinned.badge.icon}
+                            size={16}
+                          />
+                        </span>
+                      )}
                     </span>
                     <span className="rollcall-role">{item.member.role}</span>
                   </span>

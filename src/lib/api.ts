@@ -1,13 +1,22 @@
 import type {
   AppState,
+  BadgeCategory,
+  BadgeDefinition,
+  BadgeIconKind,
+  BadgeMaterial,
+  BadgeRule,
+  BadgeShape,
+  BadgeTier,
   ClubSettings,
   DayLog,
   ExerciseIconKind,
   ExerciseUnit,
+  PhysicalBadgeStatus,
   ProgressionAction,
   PushStatusResponse,
   ReminderPreferences,
   SessionPeriod,
+  UserBadge,
 } from '../types';
 
 export class ApiError extends Error {
@@ -156,7 +165,13 @@ export function saveSlotLog(
   slot: SessionPeriod,
   checks: Record<string, boolean>,
   options?: RetryOptions,
-): Promise<{ ok: boolean; dateKey: string; slot: SessionPeriod; dayLog: DayLog }> {
+): Promise<{
+  ok: boolean;
+  dateKey: string;
+  slot: SessionPeriod;
+  dayLog: DayLog;
+  newlyUnlockedBadges?: UserBadge[];
+}> {
   return requestJsonWithTransientRetry(
     `/api/logs/${dateKey}/${slot}`,
     {
@@ -171,7 +186,12 @@ export function saveDayLog(
   dateKey: string,
   slots: Record<SessionPeriod, Record<string, boolean>>,
   options?: RetryOptions,
-): Promise<{ ok: boolean; dateKey: string; dayLog: DayLog }> {
+): Promise<{
+  ok: boolean;
+  dateKey: string;
+  dayLog: DayLog;
+  newlyUnlockedBadges?: UserBadge[];
+}> {
   return requestJsonWithTransientRetry(
     `/api/logs/${dateKey}`,
     {
@@ -179,6 +199,87 @@ export function saveDayLog(
       body: JSON.stringify(slots),
     },
     { retryDelaysMs: options?.retryDelaysMs ?? [350, 800], fetchImpl: options?.fetchImpl },
+  );
+}
+
+export function pinBadge(badgeId: string | null): Promise<AppState> {
+  return requestJson<AppState>('/api/badges/pin', {
+    method: 'PATCH',
+    body: JSON.stringify({ badgeId }),
+  });
+}
+
+export function createBadge(payload: {
+  name: string;
+  description: string;
+  category?: BadgeCategory;
+  tier?: BadgeTier;
+  shape?: BadgeShape;
+  material?: BadgeMaterial;
+  icon?: BadgeIconKind;
+  rule: BadgeRule;
+  isPhysical?: boolean;
+  backfillExisting?: boolean;
+}): Promise<AppState & { createdBadge?: BadgeDefinition; newlyAwardedCount?: number }> {
+  return requestJson<AppState & { createdBadge?: BadgeDefinition; newlyAwardedCount?: number }>(
+    '/api/badges',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function updateBadge(
+  badgeId: string,
+  patch: {
+    name?: string;
+    description?: string;
+    category?: BadgeCategory;
+    tier?: BadgeTier;
+    shape?: BadgeShape;
+    material?: BadgeMaterial;
+    icon?: BadgeIconKind;
+    rule?: BadgeRule;
+    isPhysical?: boolean;
+    active?: boolean;
+  },
+): Promise<AppState> {
+  return requestJson<AppState>(`/api/badges/${encodeURIComponent(badgeId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export function grantBadge(
+  badgeId: string,
+  payload: {
+    userId: string;
+    dedication?: string;
+    physicalStatus?: PhysicalBadgeStatus;
+  },
+): Promise<AppState & { awarded?: UserBadge }> {
+  return requestJson<AppState & { awarded?: UserBadge }>(
+    `/api/badges/${encodeURIComponent(badgeId)}/grant`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function updateBadgePhysicalStatus(
+  userId: string,
+  badgeId: string,
+  status: PhysicalBadgeStatus,
+  dedication?: string,
+): Promise<AppState> {
+  return requestJson<AppState>(
+    `/api/admin/user-badges/${encodeURIComponent(userId)}/${encodeURIComponent(badgeId)}/physical`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ status, ...(dedication !== undefined ? { dedication } : {}) }),
+    },
   );
 }
 

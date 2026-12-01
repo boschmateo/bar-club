@@ -37,6 +37,24 @@ import {
   isValidTimezone,
   validateSessionWindows,
 } from './db.ts';
+import type {
+  BadgeCategory,
+  BadgeIconKind,
+  BadgeMaterial,
+  BadgeRule,
+  BadgeShape,
+  BadgeTier,
+  PhysicalBadgeStatus,
+} from './badges.ts';
+import {
+  isBadgeCategory,
+  isBadgeIconKind,
+  isBadgeMaterial,
+  isBadgeShape,
+  isBadgeTier,
+  isPhysicalBadgeStatus,
+  validateBadgeRule,
+} from './badges.ts';
 import type { PushService } from './push.ts';
 
 const ALLOWED_COLORS = new Set([
@@ -242,6 +260,11 @@ function buildBoardPayload(db: BarClubDb, currentUser: PublicUser | null, now: D
   const syncedCurrentUser = currentUser
     ? (members.find((m) => m.id === currentUser.id) ?? currentUser)
     : null;
+  if (syncedCurrentUser) {
+    db.evaluateAndAwardUserBadges(syncedCurrentUser.id, now);
+  }
+  const badges = db.listBadgeDefinitions(true);
+  const userBadges = db.listAllUserBadges();
   return {
     version: 3,
     clubName: settings.clubName,
@@ -260,6 +283,8 @@ function buildBoardPayload(db: BarClubDb, currentUser: PublicUser | null, now: D
     exercises,
     members,
     logs,
+    badges,
+    userBadges,
     currentUser: syncedCurrentUser,
   };
 }
@@ -615,7 +640,8 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         const body = await readJsonBody(req);
         const checks = parseSlotChecks(body);
         const saved = db.replaceUserSlotLog(currentUser, dateKey, slot, checks, requestNow);
-        sendApiJson(200, { ok: true, dateKey, slot, dayLog: saved });
+        const newlyUnlockedBadges = db.evaluateAndAwardUserBadges(currentUser.id, requestNow);
+        sendApiJson(200, { ok: true, dateKey, slot, dayLog: saved, newlyUnlockedBadges });
         return;
       }
 
@@ -679,7 +705,8 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
                 requestNow,
               )
             : existing;
-        sendApiJson(200, { ok: true, dateKey, dayLog: saved });
+        const newlyUnlockedBadges = db.evaluateAndAwardUserBadges(currentUser.id, requestNow);
+        sendApiJson(200, { ok: true, dateKey, dayLog: saved, newlyUnlockedBadges });
         return;
       }
 
@@ -888,6 +915,205 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         return;
       }
 
+      // --- Collectible 3D Badges & Physical 3D-Print Admin endpoints (IDEA-008) ---
+      if (pathname === '/api/badges/pin' && method === 'PATCH') {
+        if (!currentUser) {
+          sendJson(res, 401, { error: 'Please sign in first.' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const rawBadgeId = body.badgeId;
+        const badgeId =
+          rawBadgeId === null || rawBadgeId === ''
+            ? null
+            : typeof rawBadgeId === 'string'
+              ? rawBadgeId.trim()
+              : null;
+        try {
+          const updated = db.setPinnedBadge(currentUser.id, badgeId);
+          sendApiJson(200, buildBoardPayload(db, updated, requestNow));
+        } catch (err) {
+          if (err instanceof Error && err.message === 'BADGE_NOT_OWNED') {
+            sendApiJson(400, { error: 'You can only pin a badge you have unlocked.' });
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+
+      if (pathname === '/api/badges' && method === 'POST') {
+        if (!currentUser?.isAdmin) {
+          sendApiJson(403, { error: 'Only the club admin can create badges.' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const name = String(body.name ?? '').trim();
+        const description = String(body.description ?? '').trim();
+        if (!name || name.length > 36) {
+          sendApiJson(400, { error: 'Badge name must be 1 to 36 characters.' });
+          return;
+        }
+        const validatedRule = validateBadgeRule(body.rule ?? { type: 'manual' });
+        if (!validatedRule.ok) {
+          sendApiJson(400, { error: validatedRule.error });
+          return;
+        }
+        try {
+          const { badge, newlyAwardedCount } = db.createBadgeDefinition(
+            {
+              name,
+              description,
+              category: isBadgeCategory(body.category)
+                ? (body.category as BadgeCategory)
+                : undefined,
+              tier: isBadgeTier(body.tier) ? (body.tier as BadgeTier) : undefined,
+              shape: isBadgeShape(body.shape) ? (body.shape as BadgeShape) : undefined,
+              material: isBadgeMaterial(body.material)
+                ? (body.material as BadgeMaterial)
+                : undefined,
+              icon: isBadgeIconKind(body.icon) ? (body.icon as BadgeIconKind) : undefined,
+              rule: validatedRule.rule,
+              isPhysical: Boolean(body.isPhysical),
+              backfillExisting: body.backfillExisting !== false,
+            },
+            requestNow,
+          );
+          const freshUser = db.getSessionUser(tokenHash!, requestNow);
+          sendApiJson(201, {
+            ...buildBoardPayload(db, freshUser, requestNow),
+            createdBadge: badge,
+            newlyAwardedCount,
+          });
+        } catch (err) {
+          if (err instanceof Error && err.message.startsWith('INVALID_BADGE_RULE:')) {
+            sendApiJson(400, { error: err.message.slice('INVALID_BADGE_RULE:'.length) });
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+
+      const badgeGrantMatch = pathname.match(/^\/api\/badges\/([^/]+)\/grant$/);
+      if (badgeGrantMatch && method === 'POST') {
+        if (!currentUser?.isAdmin) {
+          sendApiJson(403, { error: 'Only the club admin can grant special badges.' });
+          return;
+        }
+        const badgeId = decodeURIComponent(badgeGrantMatch[1]);
+        const body = await readJsonBody(req);
+        const userId = String(body.userId ?? '').trim();
+        if (!userId) {
+          sendApiJson(400, { error: 'Target member is required.' });
+          return;
+        }
+        const dedication = typeof body.dedication === 'string' ? body.dedication : undefined;
+        const physicalStatus = isPhysicalBadgeStatus(body.physicalStatus)
+          ? (body.physicalStatus as PhysicalBadgeStatus)
+          : undefined;
+        try {
+          const awarded = db.grantManualBadge(
+            {
+              badgeId,
+              userId,
+              grantedBy: currentUser.id,
+              dedication,
+              physicalStatus,
+            },
+            requestNow,
+          );
+          const freshUser = db.getSessionUser(tokenHash!, requestNow);
+          sendApiJson(200, {
+            ...buildBoardPayload(db, freshUser, requestNow),
+            awarded,
+          });
+        } catch (err) {
+          if (err instanceof Error && err.message === 'BADGE_NOT_FOUND') {
+            sendApiJson(404, { error: 'Badge not found.' });
+            return;
+          }
+          if (err instanceof Error && err.message === 'USER_NOT_FOUND') {
+            sendApiJson(404, { error: 'Member not found.' });
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+
+      const badgeUpdateMatch = pathname.match(/^\/api\/badges\/([^/]+)$/);
+      if (badgeUpdateMatch && method === 'PATCH') {
+        if (!currentUser?.isAdmin) {
+          sendApiJson(403, { error: 'Only the club admin can edit badges.' });
+          return;
+        }
+        const badgeId = decodeURIComponent(badgeUpdateMatch[1]);
+        const body = await readJsonBody(req);
+        let parsedRule: BadgeRule | undefined;
+        if (body.rule !== undefined) {
+          const validated = validateBadgeRule(body.rule);
+          if (!validated.ok) {
+            sendApiJson(400, { error: validated.error });
+            return;
+          }
+          parsedRule = validated.rule;
+        }
+        const updated = db.updateBadgeDefinition(badgeId, {
+          name: typeof body.name === 'string' ? body.name : undefined,
+          description: typeof body.description === 'string' ? body.description : undefined,
+          category: isBadgeCategory(body.category) ? body.category : undefined,
+          tier: isBadgeTier(body.tier) ? body.tier : undefined,
+          shape: isBadgeShape(body.shape) ? body.shape : undefined,
+          material: isBadgeMaterial(body.material) ? body.material : undefined,
+          icon: isBadgeIconKind(body.icon) ? body.icon : undefined,
+          rule: parsedRule,
+          isPhysical: typeof body.isPhysical === 'boolean' ? body.isPhysical : undefined,
+          active: typeof body.active === 'boolean' ? body.active : undefined,
+        });
+        if (!updated) {
+          sendApiJson(404, { error: 'Badge not found.' });
+          return;
+        }
+        const freshUser = db.getSessionUser(tokenHash!, requestNow);
+        sendApiJson(200, buildBoardPayload(db, freshUser, requestNow));
+        return;
+      }
+
+      const physicalStatusMatch = pathname.match(
+        /^\/api\/admin\/user-badges\/([^/]+)\/([^/]+)\/physical$/,
+      );
+      if (physicalStatusMatch && method === 'PATCH') {
+        if (!currentUser?.isAdmin) {
+          sendApiJson(403, { error: 'Admin access required.' });
+          return;
+        }
+        const targetUserId = decodeURIComponent(physicalStatusMatch[1]);
+        const targetBadgeId = decodeURIComponent(physicalStatusMatch[2]);
+        const body = await readJsonBody(req);
+        if (!isPhysicalBadgeStatus(body.status)) {
+          sendApiJson(400, {
+            error: 'status must be one of "none", "queued", "printed", or "handed_over".',
+          });
+          return;
+        }
+        const dedication = typeof body.dedication === 'string' ? body.dedication : undefined;
+        const updated = db.updateUserBadgePhysicalStatus(
+          targetUserId,
+          targetBadgeId,
+          body.status,
+          dedication,
+          requestNow,
+        );
+        if (!updated) {
+          sendApiJson(404, { error: 'User badge record not found.' });
+          return;
+        }
+        const freshUser = db.getSessionUser(tokenHash!, requestNow);
+        sendApiJson(200, buildBoardPayload(db, freshUser, requestNow));
+        return;
+      }
+
       if (pathname === '/api/admin/export' && method === 'GET') {
         if (!currentUser) {
           sendJson(res, 401, { error: 'Please sign in first.' });
@@ -903,6 +1129,8 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           exercises: db.listExercises(true),
           members: db.listPublicUsers(requestNow),
           logs: db.getAllLogs(),
+          badges: db.listBadgeDefinitions(true),
+          userBadges: db.listAllUserBadges(),
         });
         return;
       }
