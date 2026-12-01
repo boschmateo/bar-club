@@ -60,6 +60,7 @@ interface AccountSettingsViewProps {
   onAdminResetPassword: (userId: string, newPassword: string) => Promise<void>;
   onAdminDeleteUser: (userId: string) => Promise<void>;
   onExportJson: () => Promise<unknown>;
+  onBrowseBoard: () => void;
 }
 
 export function AccountSettingsView({
@@ -75,6 +76,7 @@ export function AccountSettingsView({
   onAdminResetPassword,
   onAdminDeleteUser,
   onExportJson,
+  onBrowseBoard,
 }: AccountSettingsViewProps) {
   const me = state.currentUser;
   const activeExercises = getActiveExercises(state.exercises);
@@ -125,11 +127,17 @@ export function AccountSettingsView({
     return (
       <div className="auth-center-wrap">
         <AuthPanel
+          clubName={state.clubName}
           isFirstSetup={state.members.length === 0}
           requiresInviteCode={Boolean(state.settings.hasInviteCode)}
           exercises={state.exercises}
+          members={state.members}
+          settings={state.settings}
+          todayKey={todayKey}
+          defaultMode="register"
           onLogin={onLogin}
           onRegister={onRegister}
+          onCancel={state.members.length > 0 ? onBrowseBoard : undefined}
         />
       </div>
     );

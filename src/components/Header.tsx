@@ -22,7 +22,7 @@ interface HeaderProps {
   currentUser: Member | null;
   syncStatus: 'idle' | 'saving' | 'saved' | 'error';
   onRefreshSync: () => void;
-  onOpenAuth: () => void;
+  onOpenAuth: (mode: 'login' | 'register') => void;
   onLogout: () => void;
 }
 
@@ -139,9 +139,22 @@ export function Header({
               </button>
             </div>
           ) : (
-            <button type="button" className="btn btn-primary btn-sm" onClick={onOpenAuth}>
-              Sign In
-            </button>
+            <div className="topbar-auth-actions">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onOpenAuth('login')}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => onOpenAuth('register')}
+              >
+                Join Board
+              </button>
+            </div>
           )}
         </div>
       </div>

@@ -20,6 +20,7 @@ interface HangTimerProps {
   dayLog: DayLog;
   defaultPeriod: SessionPeriod;
   canEdit: boolean;
+  startSignal?: number;
   onLogTimedExercise: (period: SessionPeriod, exerciseId: string) => void;
 }
 
@@ -36,6 +37,7 @@ export function HangTimer({
   dayLog,
   defaultPeriod,
   canEdit,
+  startSignal,
   onLogTimedExercise,
 }: HangTimerProps) {
   const [selectedExId, setSelectedExId] = useState<string>(timedExercises[0]?.id ?? '');
@@ -54,9 +56,27 @@ export function HangTimer({
   const [autoLog, setAutoLog] = useState(true);
   const [targetPeriod, setTargetPeriod] = useState<SessionPeriod>(defaultPeriod);
 
+  const containerRef = useRef<HTMLDivElement>(null);
+  const lastStartSignalRef = useRef(startSignal ?? 0);
   const endTimeRef = useRef<number | null>(null);
   const lastCueSecondRef = useRef<number | null>(null);
   const halfwayFiredRef = useRef(false);
+
+  useEffect(() => {
+    if (!startSignal || startSignal === lastStartSignalRef.current) return;
+    lastStartSignalRef.current = startSignal;
+    containerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!running) {
+      if (completed || remainingMs <= 0) {
+        setRemainingMs(totalMs);
+        setCompleted(false);
+        halfwayFiredRef.current = false;
+        lastCueSecondRef.current = null;
+      }
+      if (soundEnabled) playTimerCue('start');
+      setRunning(true);
+    }
+  }, [startSignal, running, completed, remainingMs, totalMs, soundEnabled]);
 
   useEffect(() => {
     if (!running && !completed) {
@@ -144,6 +164,7 @@ export function HangTimer({
 
   return (
     <div
+      ref={containerRef}
       className={`hang-timer ${running ? 'is-running' : ''} ${completed ? 'is-complete' : ''}`}
       aria-label={`${activeExercise.name} countdown timer`}
     >

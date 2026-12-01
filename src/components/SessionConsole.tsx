@@ -33,11 +33,12 @@ interface SessionConsoleProps {
   selectedDate: string;
   todayKey: string;
   dayLog: DayLog;
+  timerStartSignal?: number;
   onSelectDate: (dateKey: string) => void;
   onToggleExercise: (period: SessionPeriod, exerciseId: string) => void;
   onToggleWholeSession: (period: SessionPeriod) => void;
   onLogTimedExercise: (period: SessionPeriod, exerciseId: string) => void;
-  onOpenAuth: () => void;
+  onOpenAuth: (mode: 'login' | 'register') => void;
 }
 
 const SLOT_META: Record<
@@ -56,6 +57,7 @@ export function SessionConsole({
   selectedDate,
   todayKey,
   dayLog,
+  timerStartSignal,
   onSelectDate,
   onToggleExercise,
   onToggleWholeSession,
@@ -113,12 +115,12 @@ export function SessionConsole({
           <button
             type="button"
             className={`session-master-btn is-${period} ${status.done ? 'is-checked' : ''}`}
-            onClick={() => (currentUser ? onToggleWholeSession(period) : onOpenAuth())}
+            onClick={() => (currentUser ? onToggleWholeSession(period) : onOpenAuth('register'))}
             disabled={isFuture}
           >
             <CheckIcon size={13} />
             <span>
-              {!currentUser ? 'Sign in' : status.done ? `${short} Done` : `All ${short}`}
+              {!currentUser ? 'Join' : status.done ? `${short} Done` : `All ${short}`}
             </span>
           </button>
         </div>
@@ -135,7 +137,9 @@ export function SessionConsole({
                 key={ex.id}
                 type="button"
                 className={`exercise-row ${checked ? 'is-checked' : ''}`}
-                onClick={() => (currentUser ? onToggleExercise(period, ex.id) : onOpenAuth())}
+                onClick={() =>
+                  currentUser ? onToggleExercise(period, ex.id) : onOpenAuth('register')
+                }
                 disabled={isFuture}
                 aria-pressed={checked}
               >
@@ -147,7 +151,7 @@ export function SessionConsole({
                   <strong>{formatExerciseAmount(shownTarget, ex.unit)}</strong> {ex.name}
                 </span>
                 <span className="exercise-state">
-                  {!currentUser ? 'Sign in' : checked ? 'Done' : ''}
+                  {!currentUser ? 'Join to log' : checked ? 'Done' : ''}
                 </span>
               </button>
             );
@@ -192,11 +196,15 @@ export function SessionConsole({
             </p>
           ) : (
             <p className="console-sub">
-              Viewing office board in read-only mode.{' '}
-              <button type="button" className="link-btn" onClick={onOpenAuth}>
-                Sign in or create an account
+              Browsing the live board in read-only mode.{' '}
+              <button type="button" className="link-btn" onClick={() => onOpenAuth('register')}>
+                Join with your own starting numbers
               </button>{' '}
-              with your own starting numbers to log sessions.
+              or{' '}
+              <button type="button" className="link-btn" onClick={() => onOpenAuth('login')}>
+                sign in
+              </button>{' '}
+              to log sessions.
             </p>
           )}
         </div>
@@ -242,6 +250,7 @@ export function SessionConsole({
           dayLog={dayLog}
           defaultPeriod={defaultTimerPeriod}
           canEdit={canEdit}
+          startSignal={timerStartSignal}
           onLogTimedExercise={onLogTimedExercise}
         />
       )}

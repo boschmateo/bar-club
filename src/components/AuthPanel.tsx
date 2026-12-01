@@ -1,13 +1,47 @@
-import { useEffect, useState } from 'react';
-import type { ExerciseDefinition } from '../types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ClubSettings, ExerciseDefinition, Member } from '../types';
 import { MEMBER_PALETTE } from '../types';
 import { ApiError } from '../lib/api';
-import { formatWeeklyIncrement, getActiveExercises } from '../lib/stats';
+import {
+  formatExerciseAmount,
+  formatExerciseTotal,
+  formatWeeklyIncrement,
+  getActiveExercises,
+  getInitials,
+} from '../lib/stats';
+import {
+  DIFFICULTY_PRESETS,
+  MAX_BASELINE,
+  MIN_BASELINE,
+  buildFourWeekProgression,
+  clampBaseline,
+  computePresetBaselines,
+  detectMatchingPreset,
+  getBaselineStepDelta,
+  hasStepOneErrors,
+  normalizeUsernameClient,
+  validateStepOne,
+} from '../lib/onboarding';
+import type { DifficultyPresetId, StepOneErrors } from '../lib/onboarding';
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CheckIcon,
+  ExerciseGlyph,
+  FlameIcon,
+  MinusIcon,
+  PlusIcon,
+  TrendUpIcon,
+} from './Icons';
 
-interface AuthPanelProps {
+export interface AuthPanelProps {
+  clubName: string;
   isFirstSetup: boolean;
   requiresInviteCode: boolean;
   exercises: ExerciseDefinition[];
+  members: Member[];
+  settings: ClubSettings;
+  todayKey: string;
   defaultMode?: 'login' | 'register';
   onLogin: (username: string, password: string) => Promise<void>;
   onRegister: (input: {
@@ -22,66 +56,180 @@ interface AuthPanelProps {
   onCancel?: () => void;
 }
 
+function baselinesToStrings(map: Record<string, number>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(map)) {
+    out[k] = String(v);
+  }
+  return out;
+}
+
 export function AuthPanel({
+  clubName,
   isFirstSetup,
   requiresInviteCode,
   exercises,
+  members,
+  settings,
+  todayKey,
   defaultMode,
   onLogin,
   onRegister,
   onCancel,
 }: AuthPanelProps) {
-  const activeExercises = getActiveExercises(exercises);
+  const activeExercises = useMemo(() => getActiveExercises(exercises), [exercises]);
+  const existingUsernames = useMemo(() => members.map((m) => m.username), [members]);
 
   const [mode, setMode] = useState<'login' | 'register'>(
-    isFirstSetup ? 'register' : (defaultMode ?? 'login'),
+    isFirstSetup ? 'register' : (defaultMode ?? 'register'),
   );
+  const [step, setStep] = useState<1 | 2>(1);
+
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState('');
-  const [color, setColor] = useState(MEMBER_PALETTE[0]);
+  const [color, setColor] = useState(
+    () => MEMBER_PALETTE[members.length % MEMBER_PALETTE.length] ?? MEMBER_PALETTE[0],
+  );
   const [inviteCode, setInviteCode] = useState('');
-  const [baselines, setBaselines] = useState<Record<string, number>>(() => {
-    const initial: Record<string, number> = {};
-    for (const ex of activeExercises) {
-      initial[ex.id] = ex.defaultBaseline;
-    }
-    return initial;
-  });
+  const [fieldErrors, setFieldErrors] = useState<StepOneErrors>({});
+
+  const [baselines, setBaselines] = useState<Record<string, number>>(() =>
+    computePresetBaselines(exercises, 'standard'),
+  );
+  const [baselineInputs, setBaselineInputs] = useState<Record<string, string>>(() =>
+    baselinesToStrings(computePresetBaselines(exercises, 'standard')),
+  );
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const inviteRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isFirstSetup) {
+      setMode('register');
+    } else if (defaultMode) {
+      setMode(defaultMode);
+      setError(null);
+    }
+  }, [defaultMode, isFirstSetup]);
 
   useEffect(() => {
     setBaselines((prev) => {
       const next = { ...prev };
+      let changed = false;
       for (const ex of activeExercises) {
         if (next[ex.id] === undefined) {
           next[ex.id] = ex.defaultBaseline;
+          changed = true;
         }
       }
-      return next;
+      if (changed) {
+        setBaselineInputs((prevStr) => {
+          const nextStr = { ...prevStr };
+          for (const ex of activeExercises) {
+            if (nextStr[ex.id] === undefined) {
+              nextStr[ex.id] = String(ex.defaultBaseline);
+            }
+          }
+          return nextStr;
+        });
+      }
+      return changed ? next : prev;
     });
-  }, [exercises]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeExercises]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const activePreset = useMemo(
+    () => detectMatchingPreset(activeExercises, baselines),
+    [activeExercises, baselines],
+  );
+
+  const progressionPreview = useMemo(
+    () => buildFourWeekProgression(activeExercises, baselines, todayKey, 4),
+    [activeExercises, baselines, todayKey],
+  );
+
+  const presetSummaries = useMemo(() => {
+    const summaries = {} as Record<DifficultyPresetId, string>;
+    const overflow = activeExercises.length > 3 ? ` +${activeExercises.length - 3}` : '';
+    for (const preset of DIFFICULTY_PRESETS) {
+      const vals = computePresetBaselines(activeExercises, preset.id);
+      summaries[preset.id] =
+        activeExercises
+          .slice(0, 3)
+          .map((ex) => formatExerciseAmount(vals[ex.id] ?? ex.defaultBaseline, ex.unit))
+          .join(' · ') + overflow;
+    }
+    return summaries;
+  }, [activeExercises]);
+
+  const applyPreset = (presetId: DifficultyPresetId) => {
+    const computed = computePresetBaselines(activeExercises, presetId);
+    setBaselines(computed);
+    setBaselineInputs(baselinesToStrings(computed));
+  };
+
+  const setExerciseBaseline = (exerciseId: string, nextValue: number) => {
+    const clamped = clampBaseline(nextValue);
+    setBaselines((prev) => ({ ...prev, [exerciseId]: clamped }));
+    setBaselineInputs((prev) => ({ ...prev, [exerciseId]: String(clamped) }));
+  };
+
+  const handleBaselineInputChange = (exerciseId: string, raw: string) => {
+    setBaselineInputs((prev) => ({ ...prev, [exerciseId]: raw }));
+    const parsed = Number(raw);
+    if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= MIN_BASELINE) {
+      setBaselines((prev) => ({ ...prev, [exerciseId]: clampBaseline(parsed) }));
+    }
+  };
+
+  const handleBaselineInputBlur = (exerciseId: string, fallback: number) => {
+    const raw = baselineInputs[exerciseId] ?? '';
+    const parsed = Number(raw);
+    const finalValue =
+      raw.trim() === '' || !Number.isFinite(parsed) ? fallback : clampBaseline(parsed);
+    setExerciseBaseline(exerciseId, finalValue);
+  };
+
+  const runStepOneValidation = (): boolean => {
+    const errors = validateStepOne({
+      username,
+      password,
+      name,
+      inviteCode,
+      requiresInviteCode,
+      isFirstSetup,
+      existingUsernames,
+    });
+    setFieldErrors(errors);
+    if (hasStepOneErrors(errors)) {
+      if (errors.username) usernameRef.current?.focus();
+      else if (errors.password) passwordRef.current?.focus();
+      else if (errors.name) nameRef.current?.focus();
+      else if (errors.inviteCode) inviteRef.current?.focus();
+      return false;
+    }
+    return true;
+  };
+
+  const handleAdvanceStep = () => {
+    setError(null);
+    if (runStepOneValidation()) {
+      setStep(2);
+    }
+  };
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
     try {
-      if (mode === 'login') {
-        await onLogin(username, password);
-      } else {
-        await onRegister({
-          username,
-          password,
-          name: name.trim() || username.trim(),
-          role: role.trim() || 'Office',
-          color,
-          inviteCode: inviteCode.trim() || undefined,
-          baselines,
-        });
-      }
+      await onLogin(username, password);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Something went wrong. Please try again.');
     } finally {
@@ -89,212 +237,704 @@ export function AuthPanel({
     }
   };
 
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (step === 1) {
+      handleAdvanceStep();
+      return;
+    }
+
+    setError(null);
+    setSubmitting(true);
+
+    const sanitizedBaselines: Record<string, number> = {};
+    for (const ex of activeExercises) {
+      const rawStr = baselineInputs[ex.id];
+      const parsedRaw = rawStr !== undefined && rawStr.trim() !== '' ? Number(rawStr) : NaN;
+      sanitizedBaselines[ex.id] = Number.isFinite(parsedRaw)
+        ? clampBaseline(parsedRaw)
+        : clampBaseline(baselines[ex.id] ?? ex.defaultBaseline);
+    }
+
+    try {
+      await onRegister({
+        username: normalizeUsernameClient(username),
+        password,
+        name: name.trim() || normalizeUsernameClient(username),
+        role: role.trim() || 'Office',
+        color,
+        inviteCode: inviteCode.trim() || undefined,
+        baselines: sanitizedBaselines,
+      });
+    } catch (err) {
+      const message =
+        err instanceof ApiError ? err.message : 'Something went wrong. Please try again.';
+
+      // Route Step-1 field errors (duplicate username, invalid join code, etc.) back to Step 1
+      const lower = message.toLowerCase();
+      if (lower.includes('join code')) {
+        setStep(1);
+        setFieldErrors((prev) => ({ ...prev, inviteCode: message }));
+        requestAnimationFrame(() => inviteRef.current?.focus());
+      } else if (lower.includes('username')) {
+        setStep(1);
+        setFieldErrors((prev) => ({ ...prev, username: message }));
+        requestAnimationFrame(() => usernameRef.current?.focus());
+      } else if (lower.includes('password')) {
+        setStep(1);
+        setFieldErrors((prev) => ({ ...prev, password: message }));
+        requestAnimationFrame(() => passwordRef.current?.focus());
+      } else if (lower.includes('display name')) {
+        setStep(1);
+        setFieldErrors((prev) => ({ ...prev, name: message }));
+        requestAnimationFrame(() => nameRef.current?.focus());
+      } else {
+        setError(message);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const normalizedPreviewUser = normalizeUsernameClient(username) || 'username';
+  const previewDisplayName = name.trim() || username.trim() || 'Your Name';
+  const previewRole = role.trim() || 'Office';
+
+  const scheduleSummary = settings.schedule === 'weekdays' ? 'Mon–Fri streaks' : '7-day streaks';
+  const streakRuleSummary =
+    settings.streakRule === 'full'
+      ? 'all 3 sessions'
+      : settings.streakRule === 'two'
+        ? '2+ of 3 sessions'
+        : 'any session';
+
   return (
-    <section className="panel auth-panel" aria-label="Account sign in">
-      <div className="panel-head">
-        <div>
-          <h2>
-            {isFirstSetup
-              ? 'Create the First Account (Club Admin)'
-              : mode === 'login'
-                ? 'Sign in to Log Your Sets'
-                : 'Join the Office Board'}
-          </h2>
-          <p className="panel-sub">
-            {isFirstSetup
-              ? 'Set your starting numbers—you will be Club Admin and can add exercises or set a join code.'
-              : mode === 'login'
-                ? 'Everyone logs their own Morning, Afternoon, and Night sessions.'
-                : 'Choose starting numbers that fit you. Consistency counts, not starting reps.'}
-          </p>
+    <section
+      className={`panel auth-panel ${mode === 'register' ? 'is-onboarding' : 'is-signin'}`}
+      aria-label={mode === 'login' ? `Sign in to ${clubName}` : `Join ${clubName}`}
+    >
+      <div className="panel-head auth-panel-head">
+        <div className="auth-head-copy">
+          <div className="auth-title-row">
+            <h2>
+              {isFirstSetup
+                ? `Set up ${clubName}`
+                : mode === 'login'
+                  ? `Sign in to ${clubName}`
+                  : `Join ${clubName}`}
+            </h2>
+            {isFirstSetup && <span className="status-tag is-week">Club Admin</span>}
+          </div>
+
+          {isFirstSetup ? (
+            <p className="panel-sub">
+              Create the first account to become Club Admin—you can customize exercises, streak
+              rules, and an optional join code anytime.
+            </p>
+          ) : mode === 'login' ? (
+            <p className="panel-sub">
+              Welcome back. Sign in to log your Morning, Afternoon, and Night sessions.
+            </p>
+          ) : (
+            <div className="auth-social-sub">
+              {members.length > 0 && (
+                <span className="teammate-stack" aria-hidden="true">
+                  {members.slice(0, 4).map((m) => (
+                    <span
+                      key={m.id}
+                      className="avatar-dot avatar-xs teammate-stack-dot"
+                      style={{ backgroundColor: m.color }}
+                    >
+                      {getInitials(m.name)}
+                    </span>
+                  ))}
+                </span>
+              )}
+              <p className="panel-sub">
+                {members.length > 0
+                  ? `Log 3 short sets a day alongside ${members.length} ${members.length === 1 ? 'teammate' : 'teammates'}. Setup takes under a minute.`
+                  : 'Pick starting numbers that fit you. Consistency counts, not starting reps.'}
+              </p>
+            </div>
+          )}
         </div>
 
         {!isFirstSetup && (
-          <div className="seg-control" role="tablist" aria-label="Authentication mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'login'}
-              className={`seg-btn ${mode === 'login' ? 'is-active' : ''}`}
-              onClick={() => {
-                setMode('login');
-                setError(null);
-              }}
-            >
-              Sign In
+          <div className="auth-header-controls">
+            <div className="seg-control" role="tablist" aria-label="Account mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'register'}
+                className={`seg-btn ${mode === 'register' ? 'is-active' : ''}`}
+                onClick={() => {
+                  setMode('register');
+                  setError(null);
+                }}
+              >
+                Join Board
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'login'}
+                className={`seg-btn ${mode === 'login' ? 'is-active' : ''}`}
+                onClick={() => {
+                  setMode('login');
+                  setError(null);
+                }}
+              >
+                Sign In
+              </button>
+            </div>
+
+            {onCancel && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>
+                Browse Board
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Compact 3-mechanic strip for joining / first-time setup */}
+      {mode === 'register' && (
+        <div className="onboarding-mechanics" aria-label={`How ${clubName} works`}>
+          <div className="mechanic-cell">
+            <div className="mechanic-head">
+              <span className="mech-slot-group" aria-hidden="true">
+                <span className="mech-slot is-am">AM</span>
+                <span className="mech-slot is-pm">PM</span>
+                <span className="mech-slot is-night">Night</span>
+              </span>
+              <h3>3× Daily Check-ins</h3>
+            </div>
+            <p className="mechanic-desc">
+              Morning AM, Afternoon PM, and Night sessions. {scheduleSummary} ({streakRuleSummary}).
+            </p>
+          </div>
+
+          <div className="mechanic-cell">
+            <div className="mechanic-head">
+              <span className="mech-icon-chip is-emerald" aria-hidden="true">
+                <FlameIcon size={14} />
+              </span>
+              <h3>Your Own Starting Pace</h3>
+            </div>
+            <p className="mechanic-desc">
+              Pick numbers you can hit cleanly every day. Streaks and consistency decide the board,
+              not starting rep count.
+            </p>
+          </div>
+
+          <div className="mechanic-cell">
+            <div className="mechanic-head">
+              <span className="mech-icon-chip is-ink" aria-hidden="true">
+                <TrendUpIcon size={14} />
+              </span>
+              <h3>Auto Monday Level-Up</h3>
+            </div>
+            <div className="mech-ex-list">
+              {activeExercises.map((ex) => (
+                <span key={ex.id} className="mech-ex-chip">
+                  <span>{ex.name}</span>
+                  <span className="mech-ex-inc">
+                    {formatWeeklyIncrement(ex.weeklyIncrement, ex.unit)}
+                  </span>
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mode === 'login' ? (
+        <form className="auth-form" onSubmit={handleLoginSubmit}>
+          <div className="form-row">
+            <label className="field">
+              <span>Username</span>
+              <input
+                type="text"
+                className="text-input"
+                placeholder="e.g. roger"
+                autoComplete="username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                required
+                minLength={2}
+                maxLength={24}
+              />
+            </label>
+
+            <label className="field">
+              <span>Password</span>
+              <input
+                type="password"
+                className="text-input"
+                placeholder="Your password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                minLength={6}
+                maxLength={128}
+              />
+            </label>
+          </div>
+
+          {error && (
+            <p className="feedback-msg is-err auth-error" role="alert">
+              {error}
+            </p>
+          )}
+
+          <div className="auth-actions">
+            <button type="submit" className="btn btn-primary" disabled={submitting}>
+              {submitting ? 'Signing in…' : 'Sign In'}
             </button>
+            {onCancel && (
+              <button type="button" className="btn btn-ghost" onClick={onCancel}>
+                Browse Board
+              </button>
+            )}
             <button
               type="button"
-              role="tab"
-              aria-selected={mode === 'register'}
-              className={`seg-btn ${mode === 'register' ? 'is-active' : ''}`}
+              className="link-btn auth-switch-link"
               onClick={() => {
                 setMode('register');
                 setError(null);
               }}
             >
-              Create Account
+              New here? Create an account
             </button>
           </div>
-        )}
-      </div>
-
-      <form className="auth-form" onSubmit={handleSubmit}>
-        <div className="form-row">
-          <label className="field">
-            <span>Username</span>
-            <input
-              type="text"
-              className="text-input"
-              placeholder="e.g. roger"
-              autoComplete="username"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              required
-              minLength={2}
-              maxLength={24}
-            />
-          </label>
-
-          <label className="field">
-            <span>Password</span>
-            <input
-              type="password"
-              className="text-input"
-              placeholder={mode === 'register' ? 'At least 6 characters' : 'Your password'}
-              autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              minLength={6}
-              maxLength={128}
-            />
-          </label>
-        </div>
-
-        {mode === 'register' && (
-          <>
-            <div className="form-row">
-              <label className="field">
-                <span>Display Name</span>
-                <input
-                  type="text"
-                  className="text-input"
-                  placeholder="e.g. Roger"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  maxLength={32}
-                />
-              </label>
-
-              <label className="field">
-                <span>Team / Desk</span>
-                <input
-                  type="text"
-                  className="text-input"
-                  placeholder="e.g. Data Eng"
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                  maxLength={28}
-                />
-              </label>
-            </div>
-
-            <div className="baseline-box">
-              <div className="baseline-box-head">
-                <span className="baseline-box-title">Your Starting Targets (per set)</span>
-                <span className="baseline-box-note">
-                  Auto-increases every Monday · start where you can stay consistent
-                </span>
-              </div>
-              <div className="baseline-grid">
-                {activeExercises.map((ex) => (
-                  <label key={ex.id} className="field">
-                    <span className="baseline-field-label">
-                      <span>{ex.name}</span>
-                      <span className="increment-tag">
-                        {formatWeeklyIncrement(ex.weeklyIncrement, ex.unit)}
-                      </span>
-                    </span>
-                    <div className="unit-input-wrap">
-                      <input
-                        type="number"
-                        className="text-input num-input"
-                        min={1}
-                        max={600}
-                        required
-                        value={baselines[ex.id] ?? ex.defaultBaseline}
-                        onChange={(e) =>
-                          setBaselines((prev) => ({
-                            ...prev,
-                            [ex.id]: Math.max(1, Number(e.target.value) || 1),
-                          }))
-                        }
-                      />
-                      <span className="unit-suffix">
-                        {ex.unit === 'seconds' ? 'sec' : 'reps'}
-                      </span>
-                    </div>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            {requiresInviteCode && !isFirstSetup && (
-              <label className="field">
-                <span>Office Join Code</span>
-                <input
-                  type="text"
-                  className="text-input"
-                  placeholder="Ask your club admin for the join code"
-                  value={inviteCode}
-                  onChange={(e) => setInviteCode(e.target.value)}
-                  required
-                />
-              </label>
-            )}
-
-            <div className="color-picker-row">
-              <span className="field-lbl">Badge color</span>
-              <div className="swatch-row">
-                {MEMBER_PALETTE.map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    className={`color-swatch ${color === hex ? 'is-selected' : ''}`}
-                    style={{ backgroundColor: hex }}
-                    onClick={() => setColor(hex)}
-                    aria-label={`Select color ${hex}`}
-                  />
-                ))}
-              </div>
-            </div>
-          </>
-        )}
-
-        {error && (
-          <p className="feedback-msg is-err auth-error" role="alert">
-            {error}
-          </p>
-        )}
-
-        <div className="auth-actions">
-          <button type="submit" className="btn btn-primary" disabled={submitting}>
-            {submitting
-              ? 'Working…'
-              : isFirstSetup
-                ? 'Create Admin Account'
-                : mode === 'login'
-                  ? 'Sign In'
-                  : 'Create Account'}
-          </button>
-          {onCancel && !isFirstSetup && (
-            <button type="button" className="btn btn-ghost" onClick={onCancel}>
-              Just Browse
+        </form>
+      ) : (
+        <form className="auth-form" onSubmit={handleRegisterSubmit} noValidate>
+          <div className="wizard-steps" role="navigation" aria-label="Registration steps">
+            <button
+              type="button"
+              className={`wizard-step ${step === 1 ? 'is-current' : 'is-done'}`}
+              onClick={() => {
+                setError(null);
+                setStep(1);
+              }}
+              aria-current={step === 1 ? 'step' : undefined}
+            >
+              <span className="wizard-step-num">
+                {step > 1 ? <CheckIcon size={12} /> : '1'}
+              </span>
+              <span className="wizard-step-copy">
+                <span className="wizard-step-title">Account &amp; Badge</span>
+                <span className="wizard-step-sub">Login, team &amp; board color</span>
+              </span>
             </button>
+
+            <span className="wizard-step-sep" aria-hidden="true" />
+
+            <button
+              type="button"
+              className={`wizard-step ${step === 2 ? 'is-current' : ''}`}
+              onClick={() => {
+                if (step === 1) handleAdvanceStep();
+              }}
+              aria-current={step === 2 ? 'step' : undefined}
+            >
+              <span className="wizard-step-num">2</span>
+              <span className="wizard-step-copy">
+                <span className="wizard-step-title">Starting Numbers</span>
+                <span className="wizard-step-sub">Presets &amp; 4-week preview</span>
+              </span>
+            </button>
+          </div>
+
+          {step === 1 ? (
+            <div className="wizard-body">
+              <div className="form-row">
+                <label className="field">
+                  <span>Username</span>
+                  <input
+                    ref={usernameRef}
+                    type="text"
+                    className={`text-input ${fieldErrors.username ? 'is-invalid' : ''}`}
+                    placeholder="e.g. roger"
+                    autoComplete="username"
+                    value={username}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      if (fieldErrors.username) {
+                        setFieldErrors((prev) => ({ ...prev, username: undefined }));
+                      }
+                    }}
+                    aria-invalid={Boolean(fieldErrors.username)}
+                    aria-describedby={fieldErrors.username ? 'err-username' : undefined}
+                    maxLength={24}
+                  />
+                  {fieldErrors.username && (
+                    <span id="err-username" className="field-error" role="alert">
+                      {fieldErrors.username}
+                    </span>
+                  )}
+                </label>
+
+                <label className="field">
+                  <span>Password</span>
+                  <input
+                    ref={passwordRef}
+                    type="password"
+                    className={`text-input ${fieldErrors.password ? 'is-invalid' : ''}`}
+                    placeholder="At least 6 characters"
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (fieldErrors.password) {
+                        setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                      }
+                    }}
+                    aria-invalid={Boolean(fieldErrors.password)}
+                    aria-describedby={fieldErrors.password ? 'err-password' : undefined}
+                    maxLength={128}
+                  />
+                  {fieldErrors.password && (
+                    <span id="err-password" className="field-error" role="alert">
+                      {fieldErrors.password}
+                    </span>
+                  )}
+                </label>
+              </div>
+
+              <div className="form-row">
+                <label className="field">
+                  <span>Display Name</span>
+                  <input
+                    ref={nameRef}
+                    type="text"
+                    className={`text-input ${fieldErrors.name ? 'is-invalid' : ''}`}
+                    placeholder="e.g. Roger"
+                    autoComplete="name"
+                    value={name}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      if (fieldErrors.name) {
+                        setFieldErrors((prev) => ({ ...prev, name: undefined }));
+                      }
+                    }}
+                    aria-invalid={Boolean(fieldErrors.name)}
+                    aria-describedby={fieldErrors.name ? 'err-name' : undefined}
+                    maxLength={32}
+                  />
+                  {fieldErrors.name && (
+                    <span id="err-name" className="field-error" role="alert">
+                      {fieldErrors.name}
+                    </span>
+                  )}
+                </label>
+
+                <label className="field">
+                  <span>Team / Desk</span>
+                  <input
+                    type="text"
+                    className="text-input"
+                    placeholder="e.g. Data Eng, 4th Floor"
+                    value={role}
+                    onChange={(e) => setRole(e.target.value)}
+                    maxLength={28}
+                  />
+                </label>
+              </div>
+
+              {requiresInviteCode && !isFirstSetup && (
+                <label className="field">
+                  <span>Office Join Code</span>
+                  <input
+                    ref={inviteRef}
+                    type="text"
+                    className={`text-input ${fieldErrors.inviteCode ? 'is-invalid' : ''}`}
+                    placeholder="Ask your club admin for the join code"
+                    value={inviteCode}
+                    onChange={(e) => {
+                      setInviteCode(e.target.value);
+                      if (fieldErrors.inviteCode) {
+                        setFieldErrors((prev) => ({ ...prev, inviteCode: undefined }));
+                      }
+                    }}
+                    aria-invalid={Boolean(fieldErrors.inviteCode)}
+                    aria-describedby={fieldErrors.inviteCode ? 'err-invite' : undefined}
+                  />
+                  {fieldErrors.inviteCode && (
+                    <span id="err-invite" className="field-error" role="alert">
+                      {fieldErrors.inviteCode}
+                    </span>
+                  )}
+                </label>
+              )}
+
+              <div className="badge-preview-box">
+                <div className="badge-preview-live">
+                  <span
+                    className="avatar-dot avatar-md"
+                    style={{ backgroundColor: color }}
+                    aria-hidden="true"
+                  >
+                    {getInitials(previewDisplayName)}
+                  </span>
+                  <div className="badge-preview-meta">
+                    <span className="badge-preview-name">
+                      {previewDisplayName}
+                      <span className="muted-split">@{normalizedPreviewUser}</span>
+                      {isFirstSetup && <span className="you-tag">Admin</span>}
+                    </span>
+                    <span className="badge-preview-role">{previewRole} · Roll Call badge</span>
+                  </div>
+                </div>
+
+                <div className="badge-preview-picker">
+                  <span className="field-lbl">Badge color</span>
+                  <div className="swatch-row" role="group" aria-label="Badge color">
+                    {MEMBER_PALETTE.map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        className={`color-swatch ${color === hex ? 'is-selected' : ''}`}
+                        style={{ backgroundColor: hex }}
+                        onClick={() => setColor(hex)}
+                        aria-label={`Select badge color ${hex}`}
+                        aria-pressed={color === hex}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {error && (
+                <p className="feedback-msg is-err auth-error" role="alert">
+                  {error}
+                </p>
+              )}
+
+              <div className="auth-actions">
+                <button type="submit" className="btn btn-primary">
+                  <span>Next: Pick Starting Numbers</span>
+                  <ArrowRightIcon size={15} />
+                </button>
+                {onCancel && !isFirstSetup && (
+                  <button type="button" className="btn btn-ghost" onClick={onCancel}>
+                    Browse Board
+                  </button>
+                )}
+                {!isFirstSetup && (
+                  <button
+                    type="button"
+                    className="link-btn auth-switch-link"
+                    onClick={() => {
+                      setMode('login');
+                      setError(null);
+                    }}
+                  >
+                    Already a member? Sign In
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="wizard-body">
+              <div className="preset-section">
+                <div className="preset-head">
+                  <div>
+                    <span className="baseline-box-title">Quick Starting Pace</span>
+                    <span className="baseline-box-note">
+                      Tap a preset or fine-tune any exercise below
+                    </span>
+                  </div>
+                  {activePreset === null && <span className="you-tag">Custom</span>}
+                </div>
+
+                <div className="preset-grid" role="group" aria-label="Difficulty presets">
+                  {DIFFICULTY_PRESETS.map((preset) => {
+                    const isSelected = activePreset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`preset-btn ${isSelected ? 'is-selected' : ''}`}
+                        onClick={() => applyPreset(preset.id)}
+                        aria-pressed={isSelected}
+                      >
+                        <span className="preset-btn-top">
+                          <span className="preset-btn-label">{preset.label}</span>
+                          {isSelected && (
+                            <span className="preset-check" aria-hidden="true">
+                              <CheckIcon size={11} />
+                            </span>
+                          )}
+                        </span>
+                        <span className="preset-btn-summary">{preset.summary}</span>
+                        <span className="preset-btn-numbers">{presetSummaries[preset.id]}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="baseline-box">
+                <div className="baseline-box-head">
+                  <span className="baseline-box-title">Week 1 Targets (per set)</span>
+                  <span className="baseline-box-note">
+                    Logged across AM, PM &amp; Night · editable anytime later
+                  </span>
+                </div>
+
+                <div className="baseline-stepper-grid">
+                  {activeExercises.map((ex) => {
+                    const currentVal = baselines[ex.id] ?? ex.defaultBaseline;
+                    const delta = getBaselineStepDelta(ex);
+                    return (
+                      <div key={ex.id} className="baseline-card">
+                        <div className="baseline-field-label">
+                          <span className="baseline-ex-title">
+                            <ExerciseGlyph kind={ex.icon} size={14} className="exercise-icon" />
+                            <span>{ex.name}</span>
+                          </span>
+                          <span className="increment-tag">
+                            {formatWeeklyIncrement(ex.weeklyIncrement, ex.unit)}
+                          </span>
+                        </div>
+
+                        <div className="baseline-stepper">
+                          <button
+                            type="button"
+                            className="stepper-btn"
+                            onClick={() => setExerciseBaseline(ex.id, currentVal - delta)}
+                            disabled={currentVal <= MIN_BASELINE}
+                            aria-label={`Decrease ${ex.name} starting target`}
+                          >
+                            <MinusIcon size={13} />
+                          </button>
+
+                          <div className="unit-input-wrap stepper-input-wrap">
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              className="text-input num-input"
+                              min={MIN_BASELINE}
+                              max={MAX_BASELINE}
+                              aria-label={`${ex.name} starting target in ${ex.unit}`}
+                              value={baselineInputs[ex.id] ?? String(currentVal)}
+                              onChange={(e) => handleBaselineInputChange(ex.id, e.target.value)}
+                              onBlur={() => handleBaselineInputBlur(ex.id, ex.defaultBaseline)}
+                            />
+                            <span className="unit-suffix">
+                              {ex.unit === 'seconds' ? 'sec' : 'reps'}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            className="stepper-btn"
+                            onClick={() => setExerciseBaseline(ex.id, currentVal + delta)}
+                            disabled={currentVal >= MAX_BASELINE}
+                            aria-label={`Increase ${ex.name} starting target`}
+                          >
+                            <PlusIcon size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="progression-preview" aria-label="4-week progression preview">
+                <div className="progression-head">
+                  <span className="baseline-box-title">4-Week Progression Preview</span>
+                  <span className="baseline-box-note">Steps up automatically every Monday</span>
+                </div>
+
+                <div className="progression-table-scroll">
+                  <table className="progression-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Exercise</th>
+                        {progressionPreview.weeks.map((week) => (
+                          <th key={week.mondayKey} scope="col" className="num-col">
+                            <span className="prog-wk-num">{week.label}</span>
+                            <span className="prog-wk-date">{week.shortDate}</span>
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {progressionPreview.rows.map((row) => (
+                        <tr key={row.exercise.id}>
+                          <td>
+                            <span className="prog-ex-name">{row.exercise.name}</span>
+                            <span className="prog-ex-step">
+                              {formatWeeklyIncrement(
+                                row.exercise.weeklyIncrement,
+                                row.exercise.unit,
+                              )}
+                            </span>
+                          </td>
+                          {row.weekTargets.map((val, idx) => (
+                            <td
+                              key={`${row.exercise.id}-wk-${idx}`}
+                              className={`num-col ${idx === 0 ? 'is-wk1' : ''} ${idx === row.weekTargets.length - 1 ? 'is-wk4' : ''}`}
+                            >
+                              {formatExerciseAmount(val, row.exercise.unit)}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="progression-daily-summary">
+                  <span className="prog-summary-label">Week 1 daily volume (3 sets):</span>
+                  <span className="prog-summary-values">
+                    {progressionPreview.rows
+                      .map(
+                        (row) =>
+                          `${formatExerciseTotal(row.dailyWeekOneTotal, row.exercise.unit)} ${row.exercise.name}`,
+                      )
+                      .join(' · ')}
+                  </span>
+                </div>
+              </div>
+
+              {error && (
+                <p className="feedback-msg is-err auth-error" role="alert">
+                  {error}
+                </p>
+              )}
+
+              <div className="auth-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    setError(null);
+                    setStep(1);
+                  }}
+                  disabled={submitting}
+                >
+                  <ArrowLeftIcon size={15} />
+                  <span>Back</span>
+                </button>
+
+                <button type="submit" className="btn btn-primary" disabled={submitting}>
+                  {submitting
+                    ? 'Creating account…'
+                    : isFirstSetup
+                      ? 'Create Admin Account'
+                      : `Join ${clubName}`}
+                </button>
+              </div>
+            </div>
           )}
-        </div>
-      </form>
+        </form>
+      )}
     </section>
   );
 }

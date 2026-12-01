@@ -281,3 +281,57 @@ export function RefreshIcon({ size = 14, ...props }: IconProps) {
     </svg>
   );
 }
+
+export function TrendUpIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M4 17l5.5-5.5 3.5 3.5L20 8" />
+      <path d="M14.5 8H20v5.5" />
+    </svg>
+  );
+}
+
+export function SmartphoneIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <rect x="7" y="3" width="10" height="18" rx="2" />
+      <path d="M11 17.5h2" />
+    </svg>
+  );
+}
+
+export function ShareIosIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M12 4v10" />
+      <path d="M8.5 7.5L12 4l3.5 3.5" />
+      <path d="M6 12.5v6a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-6" />
+    </svg>
+  );
+}
+
+export function ArrowRightIcon({ size = 15, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M5 12h14" />
+      <path d="M13 6l6 6-6 6" />
+    </svg>
+  );
+}
+
+export function ArrowLeftIcon({ size = 15, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M19 12H5" />
+      <path d="M11 6l-6 6 6 6" />
+    </svg>
+  );
+}
+
+export function MinusIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M5 12h14" />
+    </svg>
+  );
+}

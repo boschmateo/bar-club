@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppState,
   AppView,
@@ -33,8 +33,18 @@ import {
   isSessionComplete,
   sortLeaderboard,
 } from './lib/stats';
+import {
+  dismissWelcomeBanner,
+  getPreferredPeriodForHour,
+  hasGuestDismissedOnboarding,
+  hasUserLoggedAnyExercise,
+  isWelcomeBannerPending,
+  markGuestDismissedOnboarding,
+  markWelcomeBannerPending,
+} from './lib/onboarding';
 import { Header } from './components/Header';
 import { AuthPanel } from './components/AuthPanel';
+import { WelcomeLaunchpad } from './components/WelcomeLaunchpad';
 import { SessionConsole } from './components/SessionConsole';
 import { MonthlyCalendar } from './components/MonthlyCalendar';
 import { SideRail } from './components/SideRail';
@@ -65,11 +75,14 @@ export function App() {
   const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [calendarScope, setCalendarScope] = useState<'member' | 'office'>('member');
-  const [showAuthCard, setShowAuthCard] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
+  const [welcomeVisible, setWelcomeVisible] = useState(false);
+  const [timerStartSignal, setTimerStartSignal] = useState(0);
   const [viewMonth, setViewMonth] = useState<{ year: number; monthIndex: number }>({
     year: todayDate.getFullYear(),
     monthIndex: todayDate.getMonth(),
   });
+  const initialHydratedRef = useRef(false);
 
   const hydrate = useCallback(async () => {
     try {
@@ -81,6 +94,27 @@ export function App() {
         if (prev && board.members.some((m) => m.id === prev)) return prev;
         return board.currentUser?.id ?? board.members[0]?.id ?? null;
       });
+
+      if (!initialHydratedRef.current) {
+        initialHydratedRef.current = true;
+        if (!board.currentUser && board.members.length > 0 && !hasGuestDismissedOnboarding()) {
+          setAuthMode('register');
+        }
+      }
+
+      if (board.currentUser) {
+        const hasPendingWelcome = isWelcomeBannerPending(board.currentUser.id);
+        if (hasPendingWelcome) {
+          if (hasUserLoggedAnyExercise(board.logs[board.currentUser.id])) {
+            dismissWelcomeBanner(board.currentUser.id);
+            setWelcomeVisible(false);
+          } else {
+            setWelcomeVisible(true);
+          }
+        }
+      } else {
+        setWelcomeVisible(false);
+      }
     } catch (err) {
       setSyncStatus('error');
       setLoadError(err instanceof Error ? err.message : 'Unable to reach SPBarOffice API.');
@@ -258,10 +292,20 @@ export function App() {
 
   const handleLogin = useCallback(async (username: string, password: string) => {
     const board = await loginAccount({ username, password });
+    markGuestDismissedOnboarding();
     setState(board);
     setFocusedMemberId(board.currentUser?.id ?? board.members[0]?.id ?? null);
     setCalendarScope('member');
-    setShowAuthCard(false);
+    setAuthMode(null);
+    if (
+      board.currentUser &&
+      isWelcomeBannerPending(board.currentUser.id) &&
+      !hasUserLoggedAnyExercise(board.logs[board.currentUser.id])
+    ) {
+      setWelcomeVisible(true);
+    } else {
+      setWelcomeVisible(false);
+    }
     setSyncStatus('saved');
   }, []);
 
@@ -276,21 +320,65 @@ export function App() {
       baselines: Record<string, number>;
     }) => {
       const board = await registerAccount(input);
+      markGuestDismissedOnboarding();
+      if (board.currentUser) {
+        markWelcomeBannerPending(board.currentUser.id);
+        setWelcomeVisible(true);
+      }
       setState(board);
       setFocusedMemberId(board.currentUser?.id ?? null);
       setCalendarScope('member');
-      setShowAuthCard(false);
+      setSelectedDate(todayKey);
+      setActiveView('board');
+      setAuthMode(null);
       setSyncStatus('saved');
     },
-    [],
+    [todayKey],
   );
 
   const handleLogout = useCallback(async () => {
     const board = await logoutAccount();
+    markGuestDismissedOnboarding();
     setState(board);
-    setShowAuthCard(false);
+    setAuthMode(null);
+    setWelcomeVisible(false);
     setSyncStatus('saved');
   }, []);
+
+  const handleDismissGuestOnboarding = useCallback(() => {
+    markGuestDismissedOnboarding();
+    setAuthMode(null);
+  }, []);
+
+  const handleOpenAuth = useCallback((mode: 'login' | 'register') => {
+    setActiveView('board');
+    setAuthMode(mode);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleDismissWelcome = useCallback(() => {
+    if (state?.currentUser) {
+      dismissWelcomeBanner(state.currentUser.id);
+    }
+    setWelcomeVisible(false);
+  }, [state]);
+
+  const handleStartWelcomeStopwatch = useCallback(() => {
+    setSelectedDate(todayKey);
+    const d = parseDateKey(todayKey);
+    setViewMonth({ year: d.getFullYear(), monthIndex: d.getMonth() });
+    setTimerStartSignal((n) => n + 1);
+  }, [todayKey]);
+
+  // Auto-dismiss welcome banner as soon as the new member checks off their first exercise
+  useEffect(() => {
+    const userId = state?.currentUser?.id;
+    if (!welcomeVisible || !userId || !state) return;
+    if (hasUserLoggedAnyExercise(state.logs[userId])) {
+      dismissWelcomeBanner(userId);
+      setWelcomeVisible(false);
+    }
+  }, [welcomeVisible, state]);
 
   const handleUpdateProfile = useCallback(
     async (patch: {
@@ -410,6 +498,7 @@ export function App() {
     : createEmptyDayLog();
 
   const needsFirstSetup = state.members.length === 0;
+  const preferredPeriod = getPreferredPeriodForHour(new Date().getHours());
 
   return (
     <div className="app-shell">
@@ -420,28 +509,30 @@ export function App() {
         activeView={activeView}
         onChangeView={(view) => {
           setActiveView(view);
-          setShowAuthCard(false);
+          setAuthMode(null);
         }}
         currentUser={currentUser}
         syncStatus={syncStatus}
         onRefreshSync={() => void hydrate()}
-        onOpenAuth={() => {
-          setActiveView('board');
-          setShowAuthCard(true);
-        }}
+        onOpenAuth={handleOpenAuth}
         onLogout={() => void handleLogout()}
       />
 
       <main className="main-container">
-        {(needsFirstSetup || showAuthCard) && !currentUser && activeView !== 'account' && (
-          <div style={{ marginBottom: 20 }}>
+        {(needsFirstSetup || authMode !== null) && !currentUser && activeView !== 'account' && (
+          <div className={needsFirstSetup ? 'auth-center-wrap' : 'onboarding-banner-wrap'}>
             <AuthPanel
+              clubName={state.clubName}
               isFirstSetup={needsFirstSetup}
               requiresInviteCode={Boolean(state.settings.hasInviteCode)}
               exercises={state.exercises}
+              members={state.members}
+              settings={state.settings}
+              todayKey={todayKey}
+              defaultMode={needsFirstSetup ? 'register' : (authMode ?? 'register')}
               onLogin={handleLogin}
               onRegister={handleRegister}
-              onCancel={needsFirstSetup ? undefined : () => setShowAuthCard(false)}
+              onCancel={needsFirstSetup ? undefined : handleDismissGuestOnboarding}
             />
           </div>
         )}
@@ -449,6 +540,22 @@ export function App() {
         {activeView === 'board' && !needsFirstSetup && (
           <div className="board-grid">
             <div className="board-primary">
+              {welcomeVisible && currentUser && (
+                <WelcomeLaunchpad
+                  clubName={state.clubName}
+                  currentUser={currentUser}
+                  exercises={state.exercises}
+                  todayKey={todayKey}
+                  preferredPeriod={preferredPeriod}
+                  onStartStopwatch={handleStartWelcomeStopwatch}
+                  onCheckFirstSession={(period) => {
+                    setSelectedDate(todayKey);
+                    handleToggleWholeSession(todayKey, period);
+                  }}
+                  onDismiss={handleDismissWelcome}
+                />
+              )}
+
               <SessionConsole
                 currentUser={currentUser}
                 currentStats={currentStats}
@@ -456,11 +563,12 @@ export function App() {
                 selectedDate={selectedDate}
                 todayKey={todayKey}
                 dayLog={ownDayLog}
+                timerStartSignal={timerStartSignal}
                 onSelectDate={handleSelectDate}
                 onToggleExercise={handleToggleExercise}
                 onToggleWholeSession={(period) => handleToggleWholeSession(selectedDate, period)}
                 onLogTimedExercise={handleLogTimedExercise}
-                onOpenAuth={() => setShowAuthCard(true)}
+                onOpenAuth={handleOpenAuth}
               />
 
               <MonthlyCalendar
@@ -543,6 +651,11 @@ export function App() {
             }}
             onAdminDeleteUser={handleAdminDeleteUser}
             onExportJson={exportBoardData}
+            onBrowseBoard={() => {
+              markGuestDismissedOnboarding();
+              setAuthMode(null);
+              setActiveView('board');
+            }}
           />
         )}
       </main>
