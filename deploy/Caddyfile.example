@@ -1,6 +1,17 @@
-# Drop into /etc/caddy/Caddyfile on your Hetzner VPS for automatic HTTPS.
-# Replace bar.yourdomain.com with your DNS A record pointing to 2.29.16.182.
+# /etc/caddy/Caddyfile — automatic HTTPS reverse proxy for Bar Club.
+# Swap `bar-club.2-29-16-182.sslip.io` for your own custom domain whenever you like
+# (point an A record to 2.29.16.182, edit this line, and run `systemctl reload caddy`).
 
-bar.yourdomain.com {
+bar-club.2-29-16-182.sslip.io {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
     reverse_proxy 127.0.0.1:3000
 }

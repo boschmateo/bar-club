@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily online SQLite backup for Bar Club
+
+[Service]
+Type=oneshot
+User=barclub
+Group=barclub
+UMask=0077
+ExecStart=/bin/sh -c 'mkdir -p /opt/bar-club/backups && /usr/bin/sqlite3 /opt/bar-club/data/bar-club.sqlite ".backup '\''/opt/bar-club/backups/bar-club-$(date +%%F).sqlite'\''" && find /opt/bar-club/backups -name "bar-club-*.sqlite" -mtime +14 -delete'

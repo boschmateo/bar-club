@@ -1,18 +1,38 @@
 [Unit]
-Description=Bar Club Office Fitness Tracker (SQLite + Node)
-After=network.target
+Description=Bar Club Office Fitness Tracker (Node + SQLite)
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
+User=barclub
+Group=barclub
 WorkingDirectory=/opt/bar-club
 Environment=NODE_ENV=production
-Environment=HOST=0.0.0.0
+Environment=HOST=127.0.0.1
 Environment=PORT=3000
 Environment=BAR_CLUB_DB_PATH=/opt/bar-club/data/bar-club.sqlite
-Environment=COOKIE_SECURE=false
+Environment=COOKIE_SECURE=true
 ExecStart=/usr/bin/node /opt/bar-club/dist-server/index.js
 Restart=always
 RestartSec=3
+
+# Process & filesystem sandboxing
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/opt/bar-club/data
+MemoryMax=256M
 
 [Install]
 WantedBy=multi-user.target
