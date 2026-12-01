@@ -100,6 +100,7 @@ export function AccountSettingsView({
   onExportJson,
 }: AccountSettingsViewProps) {
   const activeExercises = getActiveExercises(state.exercises);
+  const archivedExercises = state.exercises.filter((e) => !e.active);
   const configuredRequired =
     state.settings.requiredExercisesPerSession ?? DEFAULT_REQUIRED_EXERCISES;
   const effectiveRequired = getEffectiveRequiredCount(
@@ -149,6 +150,7 @@ export function AccountSettingsView({
   const [editExIcon, setEditExIcon] = useState<ExerciseIconKind>('generic');
   const [savingEdit, setSavingEdit] = useState(false);
   const [reorderingExId, setReorderingExId] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
   const [exMsg, setExMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const [resetUserId, setResetUserId] = useState<string | null>(null);
@@ -357,9 +359,9 @@ export function AccountSettingsView({
 
   const handleMoveExercise = async (index: number, delta: -1 | 1) => {
     const targetIdx = index + delta;
-    if (targetIdx < 0 || targetIdx >= state.exercises.length) return;
-    const current = state.exercises[index];
-    const neighbor = state.exercises[targetIdx];
+    if (targetIdx < 0 || targetIdx >= activeExercises.length) return;
+    const current = activeExercises[index];
+    const neighbor = activeExercises[targetIdx];
     if (!current || !neighbor) return;
 
     setExMsg(null);
@@ -767,22 +769,24 @@ export function AccountSettingsView({
           </div>
         </form>
 
-        <div className="hosting-box">
-          <h3>Database Snapshot</h3>
-          <p className="field-help">
-            All accounts, personalized targets, workouts, and AM/PM/Night logs live in SQLite.
-          </p>
-          <div style={{ marginTop: 10 }}>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => void handleExport()}
-            >
-              <DownloadIcon size={14} />
-              <span>Export JSON Snapshot</span>
-            </button>
+        {me.isAdmin && (
+          <div className="hosting-box">
+            <h3>Database Snapshot</h3>
+            <p className="field-help">
+              All accounts, personalized targets, workouts, and AM/PM/Night logs live in SQLite.
+            </p>
+            <div style={{ marginTop: 10 }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => void handleExport()}
+              >
+                <DownloadIcon size={14} />
+                <span>Export JSON Snapshot</span>
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </section>
 
       {/* Right column: Reminders, Workouts, Club Rules, Roster */}
@@ -807,9 +811,9 @@ export function AccountSettingsView({
           </div>
 
           <ul className="roster-list workout-catalog-list">
-            {state.exercises.map((ex, idx) => {
+            {activeExercises.map((ex, idx) => {
               const isEditing = me.isAdmin && editingExId === ex.id;
-              const isOnlyActive = ex.active && activeExercises.length <= 1;
+              const isOnlyActive = activeExercises.length <= 1;
 
               if (isEditing) {
                 return (
@@ -918,19 +922,13 @@ export function AccountSettingsView({
               }
 
               return (
-                <li
-                  key={ex.id}
-                  className={`roster-item workout-row ${!ex.active ? 'is-archived' : ''}`}
-                >
+                <li key={ex.id} className="roster-item workout-row">
                   <div className="workout-row-identity">
                     <span className="workout-logo-badge" aria-hidden="true">
                       <ExerciseGlyph kind={ex.icon} size={17} />
                     </span>
                     <div className="workout-row-copy">
-                      <div className="roster-name">
-                        {ex.name}
-                        {!ex.active && <span className="you-tag">Archived</span>}
-                      </div>
+                      <div className="roster-name">{ex.name}</div>
                       <div className="roster-meta">
                         Default: {formatExerciseAmount(ex.defaultBaseline, ex.unit)} ·{' '}
                         {formatWeeklyIncrement(ex.weeklyIncrement, ex.unit)} ·{' '}
@@ -955,7 +953,7 @@ export function AccountSettingsView({
                         <button
                           type="button"
                           className="icon-btn icon-btn-xs"
-                          disabled={idx === state.exercises.length - 1 || reorderingExId !== null}
+                          disabled={idx === activeExercises.length - 1 || reorderingExId !== null}
                           onClick={() => void handleMoveExercise(idx, 1)}
                           aria-label={`Move ${ex.name} down`}
                           title="Move down"
@@ -980,13 +978,11 @@ export function AccountSettingsView({
                         title={
                           isOnlyActive
                             ? 'Keep at least one active workout in the catalog'
-                            : ex.active
-                              ? `Archive ${ex.name}`
-                              : `Restore ${ex.name}`
+                            : `Archive ${ex.name}`
                         }
                         onClick={() => void handleToggleExerciseActive(ex)}
                       >
-                        {ex.active ? 'Archive' : 'Restore'}
+                        Archive
                       </button>
                     </div>
                   )}
@@ -994,6 +990,52 @@ export function AccountSettingsView({
               );
             })}
           </ul>
+
+          {me.isAdmin && archivedExercises.length > 0 && (
+            <div className="archived-workouts-bar">
+              <button
+                type="button"
+                className="link-btn archived-toggle-btn"
+                aria-expanded={showArchived}
+                onClick={() => setShowArchived((v) => !v)}
+              >
+                {showArchived
+                  ? `Hide archived (${archivedExercises.length})`
+                  : `Restore archived (${archivedExercises.length})`}
+              </button>
+              {showArchived && (
+                <ul className="roster-list archived-workouts-list">
+                  {archivedExercises.map((ex) => (
+                    <li key={ex.id} className="roster-item workout-row is-archived">
+                      <div className="workout-row-identity">
+                        <span className="workout-logo-badge" aria-hidden="true">
+                          <ExerciseGlyph kind={ex.icon} size={17} />
+                        </span>
+                        <div className="workout-row-copy">
+                          <div className="roster-name">
+                            {ex.name}
+                            <span className="you-tag">Archived</span>
+                          </div>
+                          <div className="roster-meta">
+                            Default: {formatExerciseAmount(ex.defaultBaseline, ex.unit)} ·{' '}
+                            {formatWeeklyIncrement(ex.weeklyIncrement, ex.unit)} ·{' '}
+                            {ex.unit === 'seconds' ? 'Stopwatch' : 'Reps'}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() => void handleToggleExerciseActive(ex)}
+                      >
+                        Restore
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           {exMsg && (
             <p className={`feedback-msg is-${exMsg.kind}`} style={{ marginTop: 12 }} role="status">

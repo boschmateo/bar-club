@@ -410,13 +410,29 @@ describe('Bar Club v3 SQLite + Custom Baselines + Weekly Progression + 3 Slots',
     expect(regMember.status).toBe(201);
     const saraCookie = extractCookie(regMember);
 
-    // Non-admin cannot update requiredExercisesPerSession
+    // Non-admin cannot update requiredExercisesPerSession or export DB JSON
     const forbiddenSettings = await fetch(`${srv.baseUrl}/api/settings`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Cookie: saraCookie },
       body: JSON.stringify({ requiredExercisesPerSession: 2 }),
     });
     expect(forbiddenSettings.status).toBe(403);
+
+    const unauthExport = await fetch(`${srv.baseUrl}/api/admin/export`);
+    expect(unauthExport.status).toBe(401);
+
+    const forbiddenExport = await fetch(`${srv.baseUrl}/api/admin/export`, {
+      headers: { Cookie: saraCookie },
+    });
+    expect(forbiddenExport.status).toBe(403);
+
+    const adminExport = await fetch(`${srv.baseUrl}/api/admin/export`, {
+      headers: { Cookie: adminCookie },
+    });
+    expect(adminExport.status).toBe(200);
+    const exported = (await adminExport.json()) as { exercises: unknown[]; members: unknown[] };
+    expect(Array.isArray(exported.exercises)).toBe(true);
+    expect(Array.isArray(exported.members)).toBe(true);
 
     // Restore archived workout -> Sara receives a default target row
     const restoreRes = await fetch(`${srv.baseUrl}/api/exercises/kettlebell_swings`, {

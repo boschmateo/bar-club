@@ -25,11 +25,8 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ExerciseGlyph,
-  EyeIcon,
-  EyeOffIcon,
   FlameIcon,
   MoonNightIcon,
-  SlidersIcon,
   SunAmIcon,
   SunsetPmIcon,
 } from './Icons';
@@ -47,7 +44,6 @@ interface SessionConsoleProps {
   onToggleExercise: (period: SessionPeriod, exerciseId: string) => void;
   onToggleWholeSession: (period: SessionPeriod) => void;
   onLogTimedExercise: (period: SessionPeriod, exerciseId: string) => void;
-  onUpdateHiddenExercises?: (hiddenExerciseIds: string[]) => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
 }
 
@@ -73,7 +69,6 @@ export function SessionConsole({
   onToggleExercise,
   onToggleWholeSession,
   onLogTimedExercise,
-  onUpdateHiddenExercises,
   onOpenAuth,
 }: SessionConsoleProps) {
   const activeExercises = getActiveExercises(exercises);
@@ -88,41 +83,8 @@ export function SessionConsole({
   );
   const visibleIdSet = new Set(visibleExercises.map((e) => e.id));
   const hiddenCount = Math.max(0, activeExercises.length - visibleExercises.length);
-  const canCustomizeLineup =
-    Boolean(currentUser && onUpdateHiddenExercises) && activeExercises.length > effectiveRequired;
   const isSubsetVisible = visibleExercises.length > effectiveRequired;
   const timedExercises = visibleExercises.filter((e) => e.unit === 'seconds');
-
-  const [customizeOpen, setCustomizeOpen] = useState(false);
-  const [lineupHint, setLineupHint] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!canCustomizeLineup && customizeOpen) {
-      setCustomizeOpen(false);
-    }
-  }, [canCustomizeLineup, customizeOpen]);
-
-  const handleToggleExerciseVisibility = (exerciseId: string) => {
-    if (!onUpdateHiddenExercises) return;
-    triggerHaptic('tap');
-    const currentHiddenIds = activeExercises
-      .filter((ex) => !visibleIdSet.has(ex.id))
-      .map((ex) => ex.id);
-
-    if (visibleIdSet.has(exerciseId)) {
-      if (visibleExercises.length <= effectiveRequired) {
-        setLineupHint(
-          `Keep at least ${effectiveRequired} ${effectiveRequired === 1 ? 'workout' : 'workouts'} visible — show another workout first to swap.`,
-        );
-        return;
-      }
-      setLineupHint(null);
-      onUpdateHiddenExercises([...currentHiddenIds, exerciseId]);
-    } else {
-      setLineupHint(null);
-      onUpdateHiddenExercises(currentHiddenIds.filter((id) => id !== exerciseId));
-    }
-  };
 
   const isToday = selectedDate === todayKey;
   const isFuture = selectedDate > todayKey;
@@ -341,24 +303,6 @@ export function SessionConsole({
                 Pick {effectiveRequired} of {visibleExercises.length}
               </span>
             )}
-            {canCustomizeLineup && (
-              <button
-                type="button"
-                className={`lineup-toggle-btn ${customizeOpen ? 'is-open' : ''} ${hiddenCount > 0 ? 'has-hidden' : ''}`}
-                aria-expanded={customizeOpen}
-                onClick={() => {
-                  triggerHaptic('tap');
-                  setLineupHint(null);
-                  setCustomizeOpen((v) => !v);
-                }}
-                title="Show or hide workouts on your board (minimum 3 visible)"
-              >
-                <SlidersIcon size={12} />
-                <span>
-                  My Workouts ({visibleExercises.length}/{activeExercises.length})
-                </span>
-              </button>
-            )}
             {fullDayDone && <span className="status-tag is-emerald">3/3 Sweep</span>}
           </div>
 
@@ -452,82 +396,6 @@ export function SessionConsole({
           })}
         </div>
       </div>
-
-      {customizeOpen && canCustomizeLineup && (
-        <div className="lineup-drawer" role="region" aria-label="Customize visible workouts">
-          <div className="lineup-drawer-head">
-            <div className="lineup-drawer-copy">
-              <strong>My Workouts on Board</strong>
-              <span className="lineup-drawer-meta">
-                Showing {visibleExercises.length} of {activeExercises.length} · min{' '}
-                {effectiveRequired} required
-              </span>
-            </div>
-            <div className="lineup-drawer-actions">
-              {hiddenCount > 0 && (
-                <button
-                  type="button"
-                  className="link-btn"
-                  onClick={() => {
-                    triggerHaptic('tap');
-                    setLineupHint(null);
-                    onUpdateHiddenExercises?.([]);
-                  }}
-                >
-                  Show all
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn btn-ghost btn-xs"
-                onClick={() => setCustomizeOpen(false)}
-              >
-                Done
-              </button>
-            </div>
-          </div>
-
-          <div className="lineup-chip-grid" role="group" aria-label="Toggle visible workouts">
-            {activeExercises.map((ex) => {
-              const isVisible = visibleIdSet.has(ex.id);
-              const lockedAtMin = isVisible && visibleExercises.length <= effectiveRequired;
-              const { target } = getUserExerciseTarget(currentUser, ex, selectedDate);
-              return (
-                <button
-                  key={ex.id}
-                  type="button"
-                  className={`lineup-chip ${isVisible ? 'is-visible' : 'is-hidden'} ${lockedAtMin ? 'is-min-locked' : ''}`}
-                  aria-pressed={isVisible}
-                  title={
-                    lockedAtMin
-                      ? `Minimum ${effectiveRequired} workouts must stay visible — show another workout first to swap`
-                      : isVisible
-                        ? `Hide ${ex.name} from your board`
-                        : `Show ${ex.name} on your board`
-                  }
-                  onClick={() => handleToggleExerciseVisibility(ex.id)}
-                >
-                  <span className="lineup-chip-eye" aria-hidden="true">
-                    {isVisible ? <EyeIcon size={13} /> : <EyeOffIcon size={13} />}
-                  </span>
-                  <ExerciseGlyph kind={ex.icon} size={14} className="exercise-icon" />
-                  <span className="lineup-chip-name">{ex.name}</span>
-                  <span className="lineup-chip-target">
-                    {formatExerciseAmount(target, ex.unit)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {(lineupHint || visibleExercises.length <= effectiveRequired) && (
-            <p className={`lineup-drawer-note ${lineupHint ? 'is-alert' : ''}`} role="status">
-              {lineupHint ??
-                `Minimum ${effectiveRequired} visible reached — tap a hidden workout first to swap one out.`}
-            </p>
-          )}
-        </div>
-      )}
 
       {/* Mobile reactive AM / PM / Night switcher */}
       <div className="mobile-session-tabs" role="tablist" aria-label="Select daily session">

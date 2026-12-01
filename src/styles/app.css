@@ -4311,6 +4311,28 @@ h3 {
   border-bottom: 0;
 }
 
+.archived-workouts-bar {
+  border-top: 1px solid var(--border-hairline);
+  padding: 10px 20px;
+  background: var(--bg-surface);
+}
+
+.archived-toggle-btn {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.archived-toggle-btn:hover {
+  color: var(--ink-primary);
+}
+
+.archived-workouts-list {
+  margin-top: 8px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
 .workout-create-head {
   display: flex;
   align-items: center;

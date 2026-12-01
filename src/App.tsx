@@ -91,7 +91,6 @@ export function App() {
 
   const [state, setState] = useState<AppState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [syncStatus, setSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [activeView, setActiveView] = useState<AppView>('board');
   const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
@@ -182,7 +181,6 @@ export function App() {
       const board = await fetchBoard();
       setState(board);
       setLoadError(null);
-      setSyncStatus('saved');
       setFocusedMemberId((prev) => {
         if (prev && board.members.some((m) => m.id === prev)) return prev;
         return board.currentUser?.id ?? board.members[0]?.id ?? null;
@@ -202,7 +200,6 @@ export function App() {
         setWelcomeVisible(false);
       }
     } catch (err) {
-      setSyncStatus('error');
       setLoadError(err instanceof Error ? err.message : 'Unable to reach SPBarOffice API.');
     }
   }, []);
@@ -297,10 +294,8 @@ export function App() {
         };
       });
 
-      setSyncStatus('saving');
       void saveDayLog(dateKey, dayLogToChecks(nextDay))
         .then((res) => {
-          setSyncStatus('saved');
           setState((prev) => {
             if (!prev) return prev;
             return {
@@ -316,7 +311,6 @@ export function App() {
           });
         })
         .catch(() => {
-          setSyncStatus('error');
           showToast('Could not save — refreshing board', 'error');
           void hydrate();
         });
@@ -524,7 +518,6 @@ export function App() {
       } else {
         setWelcomeVisible(false);
       }
-      setSyncStatus('saved');
       window.scrollTo({ top: 0, behavior: 'auto' });
     },
     [navigateToRoute],
@@ -553,7 +546,6 @@ export function App() {
       setSelectedDate(todayKey);
       setActiveView('board');
       navigateToRoute({ screen: 'app' }, { replace: true });
-      setSyncStatus('saved');
       window.scrollTo({ top: 0, behavior: 'auto' });
     },
     [todayKey, navigateToRoute],
@@ -567,7 +559,6 @@ export function App() {
     setActiveView('board');
     navigateToRoute({ screen: 'app' }, { replace: true });
     setWelcomeVisible(false);
-    setSyncStatus('saved');
   }, [navigateToRoute]);
 
   const handleBrowseBoard = useCallback(() => {
@@ -656,48 +647,14 @@ export function App() {
     }) => {
       const board = await updateProfile(patch);
       setState(board);
-      setSyncStatus('saved');
     },
     [],
-  );
-
-  const handleUpdateHiddenExercises = useCallback(
-    (hiddenExerciseIds: string[]) => {
-      if (!state?.currentUser) return;
-      const myId = state.currentUser.id;
-      setState((prev) => {
-        if (!prev?.currentUser) return prev;
-        return {
-          ...prev,
-          currentUser: { ...prev.currentUser, hiddenExerciseIds },
-          members: prev.members.map((m) =>
-            m.id === myId ? { ...m, hiddenExerciseIds } : m,
-          ),
-        };
-      });
-      setSyncStatus('saving');
-      void updateProfile({ hiddenExerciseIds })
-        .then((board) => {
-          setState(board);
-          setSyncStatus('saved');
-        })
-        .catch((err) => {
-          setSyncStatus('error');
-          showToast(
-            err instanceof Error ? err.message : 'Could not update visible workouts',
-            'error',
-          );
-          void hydrate();
-        });
-    },
-    [state, hydrate, showToast],
   );
 
   const handleUpdateSettings = useCallback(
     async (patch: Partial<ClubSettings> & { clubName?: string }) => {
       const board = await updateClubSettings(patch);
       setState(board);
-      setSyncStatus('saved');
     },
     [],
   );
@@ -712,7 +669,6 @@ export function App() {
     }) => {
       const board = await createExercise(input);
       setState(board);
-      setSyncStatus('saved');
     },
     [],
   );
@@ -732,7 +688,6 @@ export function App() {
     ) => {
       const board = await updateExercise(exerciseId, patch);
       setState(board);
-      setSyncStatus('saved');
     },
     [],
   );
@@ -740,7 +695,6 @@ export function App() {
   const handleAdminDeleteUser = useCallback(async (userId: string) => {
     const board = await adminDeleteUser(userId);
     setState(board);
-    setSyncStatus('saved');
   }, []);
 
   const handleInspectFromSideRail = useCallback(
@@ -859,11 +813,6 @@ export function App() {
         activeView={activeView}
         onChangeView={handleChangeView}
         currentUser={currentUser}
-        syncStatus={syncStatus}
-        onRefreshSync={() => {
-          triggerHaptic('tap');
-          void hydrate();
-        }}
         onOpenAuth={handleOpenAuth}
         onOpenReminders={handleOpenReminders}
         onLogout={() => void handleLogout()}
@@ -904,7 +853,6 @@ export function App() {
                   onToggleExercise={handleToggleExercise}
                   onToggleWholeSession={(period) => handleToggleWholeSession(selectedDate, period)}
                   onLogTimedExercise={handleLogTimedExercise}
-                  onUpdateHiddenExercises={handleUpdateHiddenExercises}
                   onOpenAuth={handleOpenAuth}
                 />
 

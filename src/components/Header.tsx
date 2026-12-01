@@ -11,7 +11,6 @@ import {
   BellIcon,
   CalendarIcon,
   MatrixIcon,
-  RefreshIcon,
   TrophyIcon,
   UsersIcon,
 } from './Icons';
@@ -24,8 +23,6 @@ interface HeaderProps {
   activeView: AppView;
   onChangeView: (view: AppView) => void;
   currentUser: Member | null;
-  syncStatus: 'idle' | 'saving' | 'saved' | 'error';
-  onRefreshSync: () => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
   onOpenReminders: () => void;
   onLogout: () => void;
@@ -51,8 +48,6 @@ export function Header({
   activeView,
   onChangeView,
   currentUser,
-  syncStatus,
-  onRefreshSync,
   onOpenAuth,
   onOpenReminders,
   onLogout,
@@ -81,13 +76,6 @@ export function Header({
       return `${formatExerciseAmount(target, ex.unit)} ${ex.name}`;
     })
     .join(' · ');
-
-  const syncLabel =
-    syncStatus === 'saving'
-      ? 'Saving…'
-      : syncStatus === 'error'
-        ? 'Sync error'
-        : 'SQLite live';
 
   return (
     <>
@@ -136,18 +124,6 @@ export function Header({
           </nav>
 
           <div className="topbar-right">
-            <button
-              type="button"
-              className={`sync-pill is-${syncStatus}`}
-              onClick={onRefreshSync}
-              title={`Reload latest board state from SQLite (${syncLabel})`}
-              aria-label={`Sync status: ${syncLabel}. Tap to refresh.`}
-            >
-              <span className="sync-dot" />
-              <span className="sync-text">{syncLabel}</span>
-              <RefreshIcon size={12} className="sync-refresh-icon" />
-            </button>
-
             {currentUser ? (
               <>
                 <button

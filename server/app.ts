@@ -606,6 +606,10 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           sendJson(res, 401, { error: 'Please sign in first.' });
           return;
         }
+        if (!currentUser.isAdmin) {
+          sendJson(res, 403, { error: 'Admin access required.' });
+          return;
+        }
         sendJson(res, 200, {
           exportedAt: new Date().toISOString(),
           settings: db.getSettings(false),
