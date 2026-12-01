@@ -38,6 +38,99 @@ export const EXERCISE_ICON_KINDS = [
 
 export type ExerciseIconKind = (typeof EXERCISE_ICON_KINDS)[number];
 
+export const BADGE_CATEGORIES = [
+  'first_steps',
+  'streaks',
+  'slots',
+  'volume',
+  'grit',
+  'progression',
+  'special',
+] as const;
+export type BadgeCategory = (typeof BADGE_CATEGORIES)[number];
+
+export const BADGE_TIERS = ['bronze', 'silver', 'gold', 'physical'] as const;
+export type BadgeTier = (typeof BADGE_TIERS)[number];
+
+export const BADGE_SHAPES = ['coin', 'hex', 'squircle', 'shield'] as const;
+export type BadgeShape = (typeof BADGE_SHAPES)[number];
+
+export const BADGE_MATERIALS = [
+  'bronze',
+  'silver',
+  'gold',
+  'enamel_am',
+  'enamel_pm',
+  'enamel_night',
+  'enamel_emerald',
+  'pla_obsidian',
+  'pla_vermilion',
+] as const;
+export type BadgeMaterial = (typeof BADGE_MATERIALS)[number];
+
+export const EXTRA_BADGE_ICONS = [
+  'flame',
+  'crown',
+  'bolt',
+  'triad',
+  'star_bar',
+  'level_up',
+  'century',
+  'comeback',
+  'weekend',
+  'calendar_check',
+  'trophy',
+  'spark',
+] as const;
+
+export const BADGE_ICON_KINDS = [...EXERCISE_ICON_KINDS, ...EXTRA_BADGE_ICONS] as const;
+export type BadgeIconKind = (typeof BADGE_ICON_KINDS)[number];
+
+export const PHYSICAL_STATUSES = ['none', 'queued', 'printed', 'handed_over'] as const;
+export type PhysicalBadgeStatus = (typeof PHYSICAL_STATUSES)[number];
+
+export type BadgeRule =
+  | { type: 'manual' }
+  | { type: 'total_sessions'; min: number; slot?: SessionPeriod }
+  | { type: 'streak_days'; min: number }
+  | { type: 'full_sweeps'; min: number }
+  | { type: 'perfect_weeks'; min: number }
+  | { type: 'weekend_sessions'; min: number }
+  | { type: 'bonus_sets'; min: number }
+  | { type: 'exercise_volume'; min: number; exerciseId?: string; unit?: 'reps' | 'seconds' }
+  | { type: 'bereal_clutch'; min: number; withinMinutesOfClose: number }
+  | { type: 'weekly_levelups'; min: number }
+  | { type: 'date_range_sessions'; startDate: string; endDate: string; min: number }
+  | { type: 'comeback'; minBreakDays: number; returnStreakDays: number };
+
+export interface BadgeDefinition {
+  id: string;
+  source: 'builtin' | 'custom';
+  name: string;
+  description: string;
+  category: BadgeCategory;
+  tier: BadgeTier;
+  shape: BadgeShape;
+  material: BadgeMaterial;
+  icon: BadgeIconKind;
+  rule: BadgeRule;
+  isPhysical: boolean;
+  sortOrder: number;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface UserBadge {
+  userId: string;
+  badgeId: string;
+  editionNumber: number;
+  unlockedAt: string;
+  grantedBy: string | null;
+  dedication: string;
+  physicalStatus: PhysicalBadgeStatus;
+  physicalUpdatedAt: string | null;
+}
+
 export type AppView = 'board' | 'matrix' | 'leaderboard' | 'account';
 
 export type LeaderboardPeriod = 'week' | 'month' | 'all';
@@ -129,6 +222,7 @@ export interface Member {
   joinedAt: string; // YYYY-MM-DD
   targets: Record<string, UserExerciseTarget>;
   hiddenExerciseIds?: string[];
+  pinnedBadgeId?: string | null;
 }
 
 export interface ClubSettings {
@@ -152,6 +246,8 @@ export interface AppState {
   members: Member[];
   /** logs[memberId][YYYY-MM-DD] */
   logs: Record<string, Record<string, DayLog>>;
+  badges?: BadgeDefinition[];
+  userBadges?: UserBadge[];
   currentUser: Member | null;
 }
 

@@ -2,13 +2,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppState,
   AppView,
+  BadgeCategory,
+  BadgeDefinition,
+  BadgeIconKind,
+  BadgeMaterial,
+  BadgeRule,
+  BadgeShape,
   ClubSettings,
   DayLog,
   ExerciseIconKind,
   ExerciseUnit,
+  Member,
+  PhysicalBadgeStatus,
   ProgressionAction,
   SessionLog,
   SessionPeriod,
+  UserBadge,
 } from './types';
 import {
   DEFAULT_CLUB_TIMEZONE,
@@ -24,18 +33,24 @@ import {
   ApiError,
   adminDeleteUser,
   adminResetPassword,
+  createBadge,
   createExercise,
   exportBoardData,
   fetchBoard,
+  grantBadge,
   loginAccount,
   logoutAccount,
+  pinBadge,
   registerAccount,
   saveSlotLog,
+  updateBadge,
+  updateBadgePhysicalStatus,
   updateClubSettings,
   updateExercise,
   updateProfile,
   updateProgression,
 } from './lib/api';
+import { getBadgeUnlockCounts } from './lib/badges';
 import {
   DEFAULT_REQUIRED_EXERCISES,
   computeMemberStats,
@@ -80,6 +95,8 @@ import { WallMatrix } from './components/WallMatrix';
 import { LeaderboardView } from './components/LeaderboardView';
 import { AccountSettingsView } from './components/AccountSettingsView';
 import { WeeklyLevelUpCelebration } from './components/WeeklyLevelUpCelebration';
+import { BadgeInspectModal } from './components/BadgeInspectModal';
+import { BadgeCoin2D } from './components/BadgeCoin2D';
 
 function sessionLogToChecks(sessionLog: SessionLog): Record<string, boolean> {
   const checks: Record<string, boolean> = {};
@@ -141,6 +158,19 @@ export function App() {
     tone: SessionPeriod | 'emerald' | 'error';
   } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const [badgeToast, setBadgeToast] = useState<{
+    id: number;
+    badge: BadgeDefinition;
+    award: UserBadge;
+    extraCount: number;
+  } | null>(null);
+  const badgeToastTimerRef = useRef<number | null>(null);
+  const [leaderboardTab, setLeaderboardTab] = useState<'standings' | 'trophies'>('standings');
+  const [inspectedBadge, setInspectedBadge] = useState<{
+    badgeId: string;
+    ownerId: string;
+    stlPreview?: boolean;
+  } | null>(null);
   const [viewMonth, setViewMonth] = useState<{ year: number; monthIndex: number }>({
     year: todayDate.getFullYear(),
     monthIndex: todayDate.getMonth(),
@@ -217,16 +247,21 @@ export function App() {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
+      if (badgeToastTimerRef.current !== null) {
+        window.clearTimeout(badgeToastTimerRef.current);
+      }
     };
   }, []);
 
-  // Live 1-second clock so countdowns and block boundaries transition automatically without reload
+  // Live 1-second clock only on countdown views (and paused while inspecting a 3D trophy)
   useEffect(() => {
+    if ((activeView !== 'board' && activeView !== 'matrix') || inspectedBadge) return;
+    setNowMs(Date.now());
     const id = window.setInterval(() => {
       setNowMs(Date.now());
     }, 1000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [activeView, inspectedBadge]);
 
   const hydrate = useCallback(async (options: { force?: boolean } = {}) => {
     const now = Date.now();
@@ -419,8 +454,22 @@ export function App() {
 
       void saveSlotLog(dateKey, slot, sessionLogToChecks(nextSlot))
         .then((res) => {
+          const unlocked = res.newlyUnlockedBadges ?? [];
           setState((prev) => {
             if (!prev) return prev;
+            const prevAwards = prev.userBadges ?? [];
+            const nextAwards =
+              unlocked.length > 0
+                ? [
+                    ...unlocked,
+                    ...prevAwards.filter(
+                      (existing) =>
+                        !unlocked.some(
+                          (u) => u.userId === existing.userId && u.badgeId === existing.badgeId,
+                        ),
+                    ),
+                  ]
+                : prevAwards;
             return {
               ...prev,
               logs: {
@@ -430,8 +479,30 @@ export function App() {
                   [dateKey]: res.dayLog,
                 },
               },
+              userBadges: nextAwards,
             };
           });
+
+          if (unlocked.length > 0) {
+            const firstAward = unlocked[0];
+            const def = stateRef.current?.badges?.find((b) => b.id === firstAward.badgeId);
+            if (def) {
+              triggerHaptic('sweep');
+              if (badgeToastTimerRef.current !== null) {
+                window.clearTimeout(badgeToastTimerRef.current);
+              }
+              setBadgeToast({
+                id: Date.now(),
+                badge: def,
+                award: firstAward,
+                extraCount: Math.max(0, unlocked.length - 1),
+              });
+              badgeToastTimerRef.current = window.setTimeout(() => {
+                setBadgeToast(null);
+                badgeToastTimerRef.current = null;
+              }, 6000);
+            }
+          }
         })
         .catch((err: unknown) => {
           const msg =
@@ -881,6 +952,82 @@ export function App() {
     setState(board);
   }, []);
 
+  const handlePinBadge = useCallback(async (badgeId: string | null) => {
+    const board = await pinBadge(badgeId);
+    setState(board);
+    showToast(badgeId ? 'Pinned badge to your name!' : 'Unpinned badge.', 'emerald');
+  }, [showToast]);
+
+  const handleCreateBadge = useCallback(
+    async (payload: {
+      name: string;
+      description: string;
+      category?: BadgeCategory;
+      shape?: BadgeShape;
+      material?: BadgeMaterial;
+      icon?: BadgeIconKind;
+      rule: BadgeRule;
+      isPhysical?: boolean;
+      backfillExisting?: boolean;
+    }): Promise<number> => {
+      const res = await createBadge(payload);
+      setState(res);
+      return res.newlyAwardedCount ?? 0;
+    },
+    [],
+  );
+
+  const handleUpdateBadge = useCallback(
+    async (badgeId: string, patch: { isPhysical?: boolean; active?: boolean }) => {
+      const board = await updateBadge(badgeId, patch);
+      setState(board);
+    },
+    [],
+  );
+
+  const handleGrantBadge = useCallback(
+    async (
+      badgeId: string,
+      payload: { userId: string; dedication?: string; physicalStatus?: PhysicalBadgeStatus },
+    ) => {
+      const board = await grantBadge(badgeId, payload);
+      setState(board);
+    },
+    [],
+  );
+
+  const handleUpdateBadgePhysicalStatus = useCallback(
+    async (userId: string, badgeId: string, status: PhysicalBadgeStatus) => {
+      const board = await updateBadgePhysicalStatus(userId, badgeId, status);
+      setState(board);
+    },
+    [],
+  );
+
+  const handleInspectBadge = useCallback(
+    (badge: BadgeDefinition, owner: Member, _award: UserBadge | null, stlPreview = false) => {
+      triggerHaptic('tap');
+      setInspectedBadge({ badgeId: badge.id, ownerId: owner.id, stlPreview });
+    },
+    [],
+  );
+
+  const handleCloseInspectBadge = useCallback(() => {
+    setInspectedBadge(null);
+  }, []);
+
+  const badgeUnlockCounts = useMemo(
+    () => getBadgeUnlockCounts(state?.userBadges),
+    [state?.userBadges],
+  );
+
+  const handleOpenTrophyCase = useCallback(() => {
+    triggerHaptic('tap');
+    setLeaderboardTab('trophies');
+    setActiveView('leaderboard');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   const handleInspectFromSideRail = useCallback(
     (memberId: string) => {
       triggerHaptic('tap');
@@ -1118,14 +1265,18 @@ export function App() {
 
           {activeView === 'leaderboard' && (
             <LeaderboardView
+              key={`lb-${leaderboardTab}`}
               state={state}
               todayKey={todayKey}
               activeMemberId={currentUser?.id ?? ''}
+              initialTab={leaderboardTab}
+              initialTrophyMemberId={currentUser?.id ?? state.members[0]?.id}
               onSelectMember={(memberId) => {
                 setFocusedMemberId(memberId);
                 setCalendarScope('member');
                 handleChangeView('board');
               }}
+              onInspectBadge={handleInspectBadge}
             />
           )}
 
@@ -1148,10 +1299,44 @@ export function App() {
               }}
               onAdminDeleteUser={handleAdminDeleteUser}
               onExportJson={exportBoardData}
+              onCreateBadge={handleCreateBadge}
+              onUpdateBadge={handleUpdateBadge}
+              onGrantBadge={handleGrantBadge}
+              onUpdateBadgePhysicalStatus={handleUpdateBadgePhysicalStatus}
+              onInspectBadge={handleInspectBadge}
+              onOpenTrophyCase={handleOpenTrophyCase}
             />
           )}
         </div>
       </main>
+
+      {inspectedBadge && (() => {
+        const badgeDef = (state.badges ?? []).find((b) => b.id === inspectedBadge.badgeId);
+        const owner = state.members.find((m) => m.id === inspectedBadge.ownerId) ?? null;
+        if (!badgeDef) return null;
+        const award =
+          (state.userBadges ?? []).find(
+            (ub) => ub.userId === inspectedBadge.ownerId && ub.badgeId === inspectedBadge.badgeId,
+          ) ?? null;
+        return (
+          <BadgeInspectModal
+            badge={badgeDef}
+            award={award}
+            owner={owner}
+            currentUser={currentUser}
+            ownerLogs={owner ? state.logs[owner.id] : undefined}
+            exercises={state.exercises}
+            settings={state.settings}
+            todayKey={todayKey}
+            unlockedByCount={badgeUnlockCounts.get(badgeDef.id) ?? 0}
+            totalMembers={state.members.length}
+            initialStlPreview={inspectedBadge.stlPreview}
+            onClose={handleCloseInspectBadge}
+            onPinBadge={handlePinBadge}
+            onUpdatePhysicalStatus={handleUpdateBadgePhysicalStatus}
+          />
+        );
+      })()}
 
       {showLevelUpCelebration && currentUser && (
         <WeeklyLevelUpCelebration
@@ -1170,7 +1355,45 @@ export function App() {
         />
       )}
 
-      {toast && (
+      {badgeToast && currentUser && (
+        <div
+          key={badgeToast.id}
+          className="badge-unlock-toast"
+          role="status"
+          aria-live="polite"
+        >
+          <BadgeCoin2D
+            shape={badgeToast.badge.shape}
+            material={badgeToast.badge.material}
+            icon={badgeToast.badge.icon}
+            size={34}
+          />
+          <div className="badge-unlock-toast-copy">
+            <strong>
+              Trophy Unlocked: {badgeToast.badge.name}
+              {badgeToast.extraCount > 0 ? ` (+${badgeToast.extraCount})` : ''}
+            </strong>
+            <span>
+              {badgeToast.badge.isPhysical
+                ? '3D Print Edition queued for your desk.'
+                : 'Added permanently to your trophies.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="badge-unlock-toast-btn"
+            onClick={() => {
+              const targetBadge = badgeToast.badge;
+              setBadgeToast(null);
+              setInspectedBadge({ badgeId: targetBadge.id, ownerId: currentUser.id });
+            }}
+          >
+            Inspect 3D →
+          </button>
+        </div>
+      )}
+
+      {toast && !badgeToast && (
         <div
           key={toast.id}
           className={`action-toast is-${toast.tone}`}

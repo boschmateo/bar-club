@@ -1,6 +1,17 @@
 import { useMemo, useState } from 'react';
-import type { AppState, LeaderboardPeriod } from '../types';
+import type {
+  AppState,
+  BadgeDefinition,
+  LeaderboardPeriod,
+  Member,
+  UserBadge,
+} from '../types';
 import { addDays, formatShortDate, isWeekendKey } from '../lib/dates';
+import {
+  formatEdition,
+  getMemberPinnedBadge,
+  getMemberUnlockedBadgeMap,
+} from '../lib/badges';
 import {
   computeMemberStats,
   computeTeamTotals,
@@ -13,13 +24,18 @@ import {
   getUserExerciseTarget,
   sortLeaderboard,
 } from '../lib/stats';
+import { BadgeCoin2D } from './BadgeCoin2D';
+import { TrophyCasePanel } from './TrophyCasePanel';
 import { ExerciseGlyph, FlameIcon, MoonNightIcon, SunAmIcon, SunsetPmIcon } from './Icons';
 
 interface LeaderboardViewProps {
   state: AppState;
   todayKey: string;
   activeMemberId: string;
+  initialTab?: 'standings' | 'trophies';
+  initialTrophyMemberId?: string;
   onSelectMember: (memberId: string) => void;
+  onInspectBadge: (badge: BadgeDefinition, owner: Member, award: UserBadge | null) => void;
 }
 
 type SortKey = 'streak' | 'sessions' | 'consistency' | 'best';
@@ -28,8 +44,15 @@ export function LeaderboardView({
   state,
   todayKey,
   activeMemberId,
+  initialTab = 'standings',
+  initialTrophyMemberId,
   onSelectMember,
+  onInspectBadge,
 }: LeaderboardViewProps) {
+  const [subTab, setSubTab] = useState<'standings' | 'trophies'>(initialTab);
+  const [trophyMemberId, setTrophyMemberId] = useState<string>(
+    () => initialTrophyMemberId || activeMemberId || state.members[0]?.id || '',
+  );
   const [period, setPeriod] = useState<LeaderboardPeriod>('month');
   const [sortBy, setSortBy] = useState<SortKey>('streak');
   const [heatmapTarget, setHeatmapTarget] = useState<string>('office');
@@ -76,9 +99,47 @@ export function LeaderboardView({
   const periodLabel =
     period === 'week' ? 'This Week' : period === 'month' ? 'This Month' : 'All Time';
 
+  const openMemberTrophies = (memberId: string) => {
+    setTrophyMemberId(memberId);
+    setSubTab('trophies');
+  };
+
   return (
     <div className="leaderboard-layout">
-      <section className="panel milestones-panel" aria-label="Office highlights">
+      <div className="leaderboard-subnav">
+        <div className="seg-control" role="tablist" aria-label="Standings or Trophies">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'standings'}
+            className={`seg-btn ${subTab === 'standings' ? 'is-active' : ''}`}
+            onClick={() => setSubTab('standings')}
+          >
+            Standings
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'trophies'}
+            className={`seg-btn ${subTab === 'trophies' ? 'is-active' : ''}`}
+            onClick={() => setSubTab('trophies')}
+          >
+            Trophies
+          </button>
+        </div>
+      </div>
+
+      {subTab === 'trophies' ? (
+        <TrophyCasePanel
+          state={state}
+          todayKey={todayKey}
+          selectedMemberId={trophyMemberId || activeMemberId || state.members[0]?.id || ''}
+          onChangeMemberId={setTrophyMemberId}
+          onInspectBadge={onInspectBadge}
+        />
+      ) : (
+        <>
+          <section className="panel milestones-panel" aria-label="Office highlights">
         <div className="panel-head">
           <div>
             <h1>Office Standings &amp; Records</h1>
@@ -217,6 +278,8 @@ export function LeaderboardView({
           <ol className="mobile-standings-list">
             {stats.map((row, idx) => {
               const isMe = row.member.id === activeMemberId;
+              const pinned = getMemberPinnedBadge(row.member, state.badges, state.userBadges);
+              const badgeCount = getMemberUnlockedBadgeMap(state.userBadges, row.member.id).size;
               return (
                 <li key={row.member.id}>
                   <button
@@ -241,8 +304,22 @@ export function LeaderboardView({
                         <span className="mobile-standing-name">
                           <strong>{row.member.name}</strong>
                           {isMe && <span className="you-tag">You</span>}
+                          {pinned && (
+                            <span className="pinned-badge-chip">
+                              <BadgeCoin2D
+                                shape={pinned.badge.shape}
+                                material={pinned.badge.material}
+                                icon={pinned.badge.icon}
+                                size={14}
+                              />
+                              <span>{pinned.badge.name}</span>
+                            </span>
+                          )}
                         </span>
-                        <span className="table-role">{row.member.role}</span>
+                        <span className="table-role">
+                          {row.member.role}
+                          {badgeCount > 0 ? ` · ${badgeCount} ${badgeCount === 1 ? 'trophy' : 'trophies'}` : ''}
+                        </span>
                       </div>
                       <div className="mobile-standing-streak">
                         <span className={`streak-readout ${row.currentStreak > 0 ? 'is-hot' : ''}`}>
@@ -369,32 +446,63 @@ export function LeaderboardView({
                     (ex) => getUserExerciseTarget(row.member, ex, todayKey).isHolding,
                   );
 
+                const pinned = getMemberPinnedBadge(row.member, state.badges, state.userBadges);
+                const badgeCount = getMemberUnlockedBadgeMap(state.userBadges, row.member.id).size;
+
                 return (
                   <tr key={row.member.id} className={isMe ? 'is-active-row' : ''}>
                     <td className="num-col rank-col">{idx + 1}</td>
                     <td>
-                      <button
-                        type="button"
-                        className="table-person-btn"
-                        onClick={() => onSelectMember(row.member.id)}
-                      >
-                        <span
-                          className="avatar-dot avatar-sm"
-                          style={{ backgroundColor: row.member.color }}
-                          aria-hidden="true"
+                      <div className="table-person-wrap">
+                        <button
+                          type="button"
+                          className="table-person-btn"
+                          onClick={() => onSelectMember(row.member.id)}
                         >
-                          {getInitials(row.member.name)}
-                        </span>
-                        <span>
-                          <strong>{row.member.name}</strong>
-                          {isMe && <span className="you-tag">You</span>}
-                          <span className="table-role">
-                            {row.member.role} · This wk: {currentTargetLine}
-                            {extraTargetsCount > 0 ? ` +${extraTargetsCount}` : ''}
-                            {memberAllHolding ? ' · Holding' : ''}
+                          <span
+                            className="avatar-dot avatar-sm"
+                            style={{ backgroundColor: row.member.color }}
+                            aria-hidden="true"
+                          >
+                            {getInitials(row.member.name)}
                           </span>
-                        </span>
-                      </button>
+                          <span>
+                            <span className="table-person-name-line">
+                              <strong>{row.member.name}</strong>
+                              {isMe && <span className="you-tag">You</span>}
+                              {pinned && (
+                                <span
+                                  className="pinned-badge-chip"
+                                  title={`${pinned.badge.name} ${formatEdition(pinned.award.editionNumber)}`}
+                                >
+                                  <BadgeCoin2D
+                                    shape={pinned.badge.shape}
+                                    material={pinned.badge.material}
+                                    icon={pinned.badge.icon}
+                                    size={14}
+                                  />
+                                  <span>{pinned.badge.name}</span>
+                                </span>
+                              )}
+                            </span>
+                            <span className="table-role">
+                              {row.member.role} · This wk: {currentTargetLine}
+                              {extraTargetsCount > 0 ? ` +${extraTargetsCount}` : ''}
+                              {memberAllHolding ? ' · Holding' : ''}
+                            </span>
+                          </span>
+                        </button>
+                        {badgeCount > 0 && (
+                          <button
+                            type="button"
+                            className="badge-count-link"
+                            title={`View ${row.member.name}'s trophies`}
+                            onClick={() => openMemberTrophies(row.member.id)}
+                          >
+                            {badgeCount} {badgeCount === 1 ? 'trophy' : 'trophies'}
+                          </button>
+                        )}
+                      </div>
                     </td>
                     <td className="num-col">
                       <span className={`streak-inline ${row.currentStreak > 0 ? 'is-hot' : ''}`}>
@@ -543,6 +651,8 @@ export function LeaderboardView({
           </div>
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 }

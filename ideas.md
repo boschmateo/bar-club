@@ -54,7 +54,7 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 | [IDEA-005](#idea-005-how-can-we-improve-avatars) | How can we improve avatars? | `exploration` | `todo` | S | — | _TBD_ |
 | [IDEA-006](#idea-006-local-on-device-camera-ai-rep-detection) | Local on-device camera AI rep detection | `exploration` | `done` | M | — | [Feasibility Report](docs/explorations/local-camera-ai-detection.md) ([PR #3](https://github.com/boschmateo/bar-club/pull/3)) |
 | [IDEA-007](#idea-007-earned-weekly-progression--option-to-hold-previous-numbers) | Earned weekly progression & option to hold previous numbers | `feature` | `done` | L | `IDEA-003` (done) | [PR #5](https://github.com/boschmateo/bar-club/pull/5) |
-| [IDEA-008](#idea-008-unlockable--collectible-badges) | Unlockable & collectible badges | `feature` | `todo` | L | `IDEA-003` (done) | _TBD_ |
+| [IDEA-008](#idea-008-unlockable--collectible-badges) | Unlockable & collectible badges | `feature` | `in-review` | L | `IDEA-003` (done), `IDEA-007` (done) | [Design Guide](docs/badges-design-guide.md) |
 | [IDEA-009](#idea-009-search-for-cheap-domains-for-spbaroffice) | Search for cheap domains for `spbaroffice` | `research` | `todo` | XS | — | _TBD_ |
 | [IDEA-010](#idea-010-live-bereal-style-daily-time-blocks-lock-past--upcoming-slots) | Live BeReal-style daily time blocks (lock past & upcoming slots) | `feature` | `done` | M–L | — | [PR #4](https://github.com/boschmateo/bar-club/pull/4) |
 
@@ -413,11 +413,11 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 
 ### IDEA-008: Unlockable & collectible badges
 - **Type:** `feature`
-- **Status:** `todo`
+- **Status:** `in-review`
 - **Size:** L
 - **Suggested Branch:** `feat/idea-008-collectible-badges`
-- **Depends On:** `IDEA-003` (recommended, so session completion matches final rules)
-- **PR / Output:** _TBD_
+- **Depends On:** `IDEA-003` (done), `IDEA-007` (done)
+- **PR / Output:** [docs/badges-design-guide.md](docs/badges-design-guide.md)
 
 #### Original Request
 > [18:09, 1/12/2026] Ru ✌🏼: Badges that people unlock and that can collect them.
@@ -462,11 +462,11 @@ Structured backlog of product ideas, bugfixes, explorations, and ops research fo
 - `server/server.test.ts` (badge unlock, persistence, and backfill tests)
 
 #### Acceptance Criteria
-- [ ] Logging sessions evaluates and permanently unlocks earned badges in SQLite, returning newly unlocked badges for immediate toast feedback.
-- [ ] Existing members' historical logs are automatically backfilled with earned badges on migration.
-- [ ] Users can view their full badge collection (unlocked + locked with live progress) and inspect teammates' collected badges.
-- [ ] Badge artwork is custom, crisp, and fits SPBarOffice's visual system on desktop and mobile.
-- [ ] `npm test`, `npm run typecheck`, and `npm run build` pass.
+- [x] Logging sessions evaluates and permanently unlocks earned badges in SQLite, returning newly unlocked badges for immediate toast feedback.
+- [x] Existing members' historical logs are automatically backfilled with earned badges on migration.
+- [x] Users can view their full badge collection (unlocked + locked with live progress) and inspect teammates' collected badges.
+- [x] Badge artwork is custom, crisp, and fits SPBarOffice's visual system on desktop and mobile.
+- [x] `npm test`, `npm run typecheck`, and `npm run build` pass.
 
 ---
 

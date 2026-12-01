@@ -3,6 +3,28 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { SESSION_REFRESH_THRESHOLD_DAYS, SESSION_TTL_DAYS } from './auth.ts';
+import type {
+  BadgeCategory,
+  BadgeDefinitionRecord,
+  BadgeIconKind,
+  BadgeMaterial,
+  BadgeRule,
+  BadgeShape,
+  BadgeTier,
+  PhysicalBadgeStatus,
+  UserBadgeRecord,
+} from './badges.ts';
+import {
+  BUILTIN_BADGES,
+  evaluateUserBadgeRule,
+  isBadgeCategory,
+  isBadgeIconKind,
+  isBadgeMaterial,
+  isBadgeShape,
+  isBadgeTier,
+  isPhysicalBadgeStatus,
+  validateBadgeRule,
+} from './badges.ts';
 
 export const DEFAULT_CLUB_TIMEZONE = 'Europe/Madrid';
 
@@ -153,6 +175,7 @@ export interface PublicUser {
   joinedAt: string;
   targets: Record<string, UserExerciseTarget>;
   hiddenExerciseIds: string[];
+  pinnedBadgeId?: string | null;
 }
 
 export interface InternalUser extends PublicUser {
@@ -228,6 +251,35 @@ interface UserRow {
   is_admin: number;
   joined_at: string;
   hidden_exercise_ids?: string;
+  pinned_badge_id?: string | null;
+}
+
+interface BadgeDefinitionRow {
+  id: string;
+  source: string;
+  name: string;
+  description: string;
+  category: string;
+  tier: string;
+  shape: string;
+  material: string;
+  icon: string;
+  rule_json: string;
+  is_physical: number;
+  sort_order: number;
+  active: number;
+  created_at: string;
+}
+
+interface UserBadgeRow {
+  user_id: string;
+  badge_id: string;
+  edition_number: number;
+  unlocked_at: string;
+  granted_by: string | null;
+  dedication: string;
+  physical_status: string;
+  physical_updated_at: string | null;
 }
 
 interface UserTargetRow {
@@ -833,6 +885,37 @@ export class BarClubDb {
       );
 
       CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
+
+      CREATE TABLE IF NOT EXISTS badge_definitions (
+        id TEXT PRIMARY KEY,
+        source TEXT NOT NULL DEFAULT 'builtin',
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'special',
+        tier TEXT NOT NULL DEFAULT 'bronze',
+        shape TEXT NOT NULL DEFAULT 'coin',
+        material TEXT NOT NULL DEFAULT 'bronze',
+        icon TEXT NOT NULL DEFAULT 'trophy',
+        rule_json TEXT NOT NULL DEFAULT '{"type":"manual"}',
+        is_physical INTEGER NOT NULL DEFAULT 0,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS user_badges (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        badge_id TEXT NOT NULL REFERENCES badge_definitions(id) ON DELETE CASCADE,
+        edition_number INTEGER NOT NULL DEFAULT 1,
+        unlocked_at TEXT NOT NULL,
+        granted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+        dedication TEXT NOT NULL DEFAULT '',
+        physical_status TEXT NOT NULL DEFAULT 'none',
+        physical_updated_at TEXT,
+        PRIMARY KEY (user_id, badge_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_user_badges_badge ON user_badges(badge_id, edition_number);
     `);
 
     // Idempotent, non-destructive migration for existing production databases
@@ -890,6 +973,9 @@ export class BarClubDb {
       this.db.exec(
         "ALTER TABLE users ADD COLUMN hidden_exercise_ids TEXT NOT NULL DEFAULT '[]';",
       );
+    }
+    if (!userCols.some((c) => c.name === 'pinned_badge_id')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN pinned_badge_id TEXT;');
     }
 
     const targetCols = this.db
@@ -1085,6 +1171,36 @@ export class BarClubDb {
         }
       }
       this.db.exec('DROP TABLE daily_logs;');
+    }
+
+    // Seed built-in badge catalog idempotently without overwriting Admin customizations
+    const seedBadge = this.db.prepare(
+      `INSERT OR IGNORE INTO badge_definitions
+        (id, source, name, description, category, tier, shape, material, icon, rule_json, is_physical, sort_order, active, created_at)
+       VALUES (?, 'builtin', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+    );
+    for (const b of BUILTIN_BADGES) {
+      seedBadge.run(
+        b.id,
+        b.name,
+        b.description,
+        b.category,
+        b.tier,
+        b.shape,
+        b.material,
+        b.icon,
+        JSON.stringify(b.rule),
+        b.isPhysical ? 1 : 0,
+        b.sortOrder,
+        nowIso,
+      );
+    }
+
+    // One-time chronological backfill of earned badges for existing historical logs
+    const backfillDone = this.getAppConfig('badges_backfill_v1');
+    if (!backfillDone) {
+      this.backfillAllBadges(nowDate);
+      this.setAppConfig('badges_backfill_v1', nowIso);
     }
   }
 
@@ -1722,7 +1838,7 @@ export class BarClubDb {
   listPublicUsers(now: Date = this.getNow()): PublicUser[] {
     const rows = this.db
       .prepare(
-        `SELECT id, username, display_name, role, color, is_admin, joined_at, hidden_exercise_ids
+        `SELECT id, username, display_name, role, color, is_admin, joined_at, hidden_exercise_ids, pinned_badge_id
          FROM users
          ORDER BY created_at ASC`,
       )
@@ -1739,6 +1855,7 @@ export class BarClubDb {
       joinedAt: row.joined_at,
       targets: targetMap.get(row.id) ?? {},
       hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
+      pinnedBadgeId: row.pinned_badge_id ?? null,
     }));
   }
 
@@ -1863,6 +1980,7 @@ export class BarClubDb {
         joinedAt,
         targets,
         hiddenExerciseIds,
+        pinnedBadgeId: null,
       };
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -1945,6 +2063,7 @@ export class BarClubDb {
       joinedAt: existing.joinedAt,
       targets: this.getUserTargets(userId, now),
       hiddenExerciseIds,
+      pinnedBadgeId: existing.pinnedBadgeId ?? null,
     };
   }
 
@@ -2104,6 +2223,7 @@ export class BarClubDb {
       joinedAt: existing.joinedAt,
       targets: this.getUserTargets(userId, now),
       hiddenExerciseIds: existing.hiddenExerciseIds,
+      pinnedBadgeId: existing.pinnedBadgeId ?? null,
     };
   }
 
@@ -2141,7 +2261,7 @@ export class BarClubDb {
     const nowIso = now.toISOString();
     const row = this.db
       .prepare(
-        `SELECT u.id, u.username, u.display_name, u.role, u.color, u.is_admin, u.joined_at, u.hidden_exercise_ids, s.expires_at
+        `SELECT u.id, u.username, u.display_name, u.role, u.color, u.is_admin, u.joined_at, u.hidden_exercise_ids, u.pinned_badge_id, s.expires_at
          FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ?`,
@@ -2177,6 +2297,7 @@ export class BarClubDb {
         joinedAt: row.joined_at,
         targets: this.getUserTargets(row.id, now),
         hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
+        pinnedBadgeId: row.pinned_badge_id ?? null,
       },
       expiresAt,
       refreshed,
@@ -2485,7 +2606,7 @@ export class BarClubDb {
   listUsersWithPushSubscriptions(now: Date = this.getNow()): PublicUser[] {
     const rows = this.db
       .prepare(
-        `SELECT DISTINCT u.id, u.username, u.display_name, u.role, u.color, u.is_admin, u.joined_at, u.hidden_exercise_ids
+        `SELECT DISTINCT u.id, u.username, u.display_name, u.role, u.color, u.is_admin, u.joined_at, u.hidden_exercise_ids, u.pinned_badge_id
          FROM users u
          JOIN push_subscriptions ps ON ps.user_id = u.id`,
       )
@@ -2502,6 +2623,7 @@ export class BarClubDb {
       joinedAt: row.joined_at,
       targets: targetMap.get(row.id) ?? {},
       hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
+      pinnedBadgeId: row.pinned_badge_id ?? null,
     }));
   }
 
@@ -2631,6 +2753,499 @@ export class BarClubDb {
       .run(userId, dateKey, slot, new Date().toISOString());
   }
 
+  // --- Collectible 3D Badges & Physical 3D-Print Tracking (IDEA-008) ---
+
+  listBadgeDefinitions(includeInactive = true): BadgeDefinitionRecord[] {
+    const query = includeInactive
+      ? 'SELECT * FROM badge_definitions ORDER BY sort_order ASC, created_at ASC'
+      : 'SELECT * FROM badge_definitions WHERE active = 1 ORDER BY sort_order ASC, created_at ASC';
+    const rows = this.db.prepare(query).all() as unknown as BadgeDefinitionRow[];
+    return rows.map(mapBadgeDefinitionRow);
+  }
+
+  getBadgeDefinitionById(id: string): BadgeDefinitionRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM badge_definitions WHERE id = ?')
+      .get(id) as unknown as BadgeDefinitionRow | undefined;
+    return row ? mapBadgeDefinitionRow(row) : null;
+  }
+
+  listAllUserBadges(): UserBadgeRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT user_id, badge_id, edition_number, unlocked_at, granted_by, dedication, physical_status, physical_updated_at
+         FROM user_badges
+         ORDER BY unlocked_at DESC, edition_number ASC`,
+      )
+      .all() as unknown as UserBadgeRow[];
+    return rows.map(mapUserBadgeRow);
+  }
+
+  listUserBadges(userId: string): UserBadgeRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT user_id, badge_id, edition_number, unlocked_at, granted_by, dedication, physical_status, physical_updated_at
+         FROM user_badges
+         WHERE user_id = ?
+         ORDER BY unlocked_at DESC, edition_number ASC`,
+      )
+      .all(userId) as unknown as UserBadgeRow[];
+    return rows.map(mapUserBadgeRow);
+  }
+
+  createBadgeDefinition(
+    input: {
+      name: string;
+      description: string;
+      category?: BadgeCategory;
+      tier?: BadgeTier;
+      shape?: BadgeShape;
+      material?: BadgeMaterial;
+      icon?: BadgeIconKind;
+      rule: BadgeRule;
+      isPhysical?: boolean;
+      backfillExisting?: boolean;
+    },
+    now: Date = this.getNow(),
+  ): { badge: BadgeDefinitionRecord; newlyAwardedCount: number } {
+    const cleanName = input.name.trim().slice(0, 36);
+    if (!cleanName) throw new Error('BADGE_NAME_REQUIRED');
+    const cleanDesc = input.description.trim().slice(0, 160) || cleanName;
+    const validatedRule = validateBadgeRule(input.rule);
+    if (!validatedRule.ok) {
+      throw new Error(`INVALID_BADGE_RULE:${validatedRule.error}`);
+    }
+
+    const baseSlug =
+      `custom_${cleanName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_|_$/g, '') || 'badge'}`;
+    let id = baseSlug;
+    let suffix = 2;
+    while (this.getBadgeDefinitionById(id)) {
+      id = `${baseSlug}_${suffix++}`;
+    }
+
+    const maxOrderRow = this.db
+      .prepare('SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM badge_definitions')
+      .get() as unknown as { max_order: number };
+    const sortOrder = Number(maxOrderRow.max_order) + 10;
+
+    const category: BadgeCategory = isBadgeCategory(input.category)
+      ? input.category
+      : validatedRule.rule.type === 'manual'
+        ? 'special'
+        : 'volume';
+    const isPhysical = Boolean(input.isPhysical);
+    const tier: BadgeTier = isBadgeTier(input.tier)
+      ? input.tier
+      : isPhysical
+        ? 'physical'
+        : 'silver';
+    const shape: BadgeShape = isBadgeShape(input.shape)
+      ? input.shape
+      : validatedRule.rule.type === 'manual'
+        ? 'shield'
+        : 'coin';
+    const material: BadgeMaterial = isBadgeMaterial(input.material)
+      ? input.material
+      : isPhysical
+        ? 'pla_obsidian'
+        : 'gold';
+    const icon: BadgeIconKind = isBadgeIconKind(input.icon) ? input.icon : 'trophy';
+    const nowIso = now.toISOString();
+
+    this.db
+      .prepare(
+        `INSERT INTO badge_definitions
+          (id, source, name, description, category, tier, shape, material, icon, rule_json, is_physical, sort_order, active, created_at)
+         VALUES (?, 'custom', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      )
+      .run(
+        id,
+        cleanName,
+        cleanDesc,
+        category,
+        tier,
+        shape,
+        material,
+        icon,
+        JSON.stringify(validatedRule.rule),
+        isPhysical ? 1 : 0,
+        sortOrder,
+        nowIso,
+      );
+
+    const badge = this.getBadgeDefinitionById(id)!;
+    let newlyAwardedCount = 0;
+    if (input.backfillExisting && badge.rule.type !== 'manual') {
+      newlyAwardedCount = this.backfillBadgeForAllUsers(badge, now);
+    }
+
+    return { badge, newlyAwardedCount };
+  }
+
+  updateBadgeDefinition(
+    id: string,
+    patch: {
+      name?: string;
+      description?: string;
+      category?: BadgeCategory;
+      tier?: BadgeTier;
+      shape?: BadgeShape;
+      material?: BadgeMaterial;
+      icon?: BadgeIconKind;
+      rule?: BadgeRule;
+      isPhysical?: boolean;
+      active?: boolean;
+    },
+  ): BadgeDefinitionRecord | null {
+    const existing = this.getBadgeDefinitionById(id);
+    if (!existing) return null;
+
+    const name =
+      patch.name !== undefined ? patch.name.trim().slice(0, 36) || existing.name : existing.name;
+    const description =
+      patch.description !== undefined
+        ? patch.description.trim().slice(0, 160) || existing.description
+        : existing.description;
+    const category = isBadgeCategory(patch.category) ? patch.category : existing.category;
+    const tier = isBadgeTier(patch.tier) ? patch.tier : existing.tier;
+    const shape = isBadgeShape(patch.shape) ? patch.shape : existing.shape;
+    const material = isBadgeMaterial(patch.material) ? patch.material : existing.material;
+    const icon = isBadgeIconKind(patch.icon) ? patch.icon : existing.icon;
+    const isPhysical = patch.isPhysical !== undefined ? Boolean(patch.isPhysical) : existing.isPhysical;
+    const active = patch.active !== undefined ? Boolean(patch.active) : existing.active;
+
+    let rule = existing.rule;
+    if (patch.rule !== undefined) {
+      const validated = validateBadgeRule(patch.rule);
+      if (!validated.ok) throw new Error(`INVALID_BADGE_RULE:${validated.error}`);
+      rule = validated.rule;
+    }
+
+    this.db
+      .prepare(
+        `UPDATE badge_definitions
+         SET name = ?, description = ?, category = ?, tier = ?, shape = ?, material = ?, icon = ?, rule_json = ?, is_physical = ?, active = ?
+         WHERE id = ?`,
+      )
+      .run(
+        name,
+        description,
+        category,
+        tier,
+        shape,
+        material,
+        icon,
+        JSON.stringify(rule),
+        isPhysical ? 1 : 0,
+        active ? 1 : 0,
+        id,
+      );
+
+    return this.getBadgeDefinitionById(id);
+  }
+
+  private insertUserBadgeUnlocked(
+    input: {
+      userId: string;
+      badgeId: string;
+      isPhysical: boolean;
+      unlockedAt: string;
+      grantedBy?: string | null;
+      dedication?: string;
+      physicalStatus?: PhysicalBadgeStatus;
+    },
+  ): UserBadgeRecord | null {
+    const existing = this.db
+      .prepare('SELECT 1 AS found FROM user_badges WHERE user_id = ? AND badge_id = ?')
+      .get(input.userId, input.badgeId);
+    if (existing) return null;
+
+    const nextEditionRow = this.db
+      .prepare('SELECT COALESCE(MAX(edition_number), 0) + 1 AS next_ed FROM user_badges WHERE badge_id = ?')
+      .get(input.badgeId) as unknown as { next_ed: number };
+    const editionNumber = Math.max(1, Number(nextEditionRow.next_ed));
+    const physicalStatus: PhysicalBadgeStatus = input.physicalStatus
+      ? input.physicalStatus
+      : input.isPhysical
+        ? 'queued'
+        : 'none';
+    const physicalUpdatedAt = physicalStatus !== 'none' ? input.unlockedAt : null;
+    const dedication = (input.dedication ?? '').trim().slice(0, 90);
+
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO user_badges
+          (user_id, badge_id, edition_number, unlocked_at, granted_by, dedication, physical_status, physical_updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.userId,
+        input.badgeId,
+        editionNumber,
+        input.unlockedAt,
+        input.grantedBy ?? null,
+        dedication,
+        physicalStatus,
+        physicalUpdatedAt,
+      );
+
+    const row = this.db
+      .prepare(
+        `SELECT user_id, badge_id, edition_number, unlocked_at, granted_by, dedication, physical_status, physical_updated_at
+         FROM user_badges
+         WHERE user_id = ? AND badge_id = ?`,
+      )
+      .get(input.userId, input.badgeId) as unknown as UserBadgeRow | undefined;
+    return row ? mapUserBadgeRow(row) : null;
+  }
+
+  /**
+   * Evaluates all active automatic badges for one member and permanently records
+   * any newly unlocked achievements (never revoking previously earned badges).
+   */
+  evaluateAndAwardUserBadges(userId: string, now: Date = this.getNow()): UserBadgeRecord[] {
+    const user = this.getUserById(userId, now);
+    if (!user) return [];
+
+    const settings = this.getSettings(false);
+    const todayKey = getDateKeyInTimezone(now, settings.clubTimezone);
+    const exercises = this.listExercises(true);
+    const definitions = this.listBadgeDefinitions(false).filter((b) => b.rule.type !== 'manual');
+    const existingIds = new Set(this.listUserBadges(userId).map((ub) => ub.badgeId));
+    const pendingDefs = definitions.filter((b) => !existingIds.has(b.id));
+    if (pendingDefs.length === 0) return [];
+
+    const allLogs = this.getAllLogs();
+    const userLogs = allLogs[userId] ?? {};
+    const nowIso = now.toISOString();
+    const unlocked: UserBadgeRecord[] = [];
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const def of pendingDefs) {
+        const evalRes = evaluateUserBadgeRule(
+          def.rule,
+          user,
+          userLogs,
+          exercises,
+          settings,
+          todayKey,
+        );
+        if (!evalRes.qualified) continue;
+        const inserted = this.insertUserBadgeUnlocked({
+          userId,
+          badgeId: def.id,
+          isPhysical: def.isPhysical,
+          unlockedAt: nowIso,
+        });
+        if (inserted) unlocked.push(inserted);
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return unlocked;
+  }
+
+  private backfillBadgeForAllUsers(badge: BadgeDefinitionRecord, now: Date): number {
+    if (badge.rule.type === 'manual') return 0;
+    const settings = this.getSettings(false);
+    const todayKey = getDateKeyInTimezone(now, settings.clubTimezone);
+    const exercises = this.listExercises(true);
+    const users = this.listPublicUsers(now);
+    const allLogs = this.getAllLogs();
+
+    const qualifiers: Array<{ userId: string; dateKey: string; joinedAt: string }> = [];
+    for (const user of users) {
+      const res = evaluateUserBadgeRule(
+        badge.rule,
+        user,
+        allLogs[user.id] ?? {},
+        exercises,
+        settings,
+        todayKey,
+      );
+      if (res.qualified) {
+        qualifiers.push({
+          userId: user.id,
+          dateKey: res.achievedDateKey ?? todayKey,
+          joinedAt: user.joinedAt,
+        });
+      }
+    }
+    if (qualifiers.length === 0) return 0;
+
+    // Sort chronologically so whoever earned it earliest receives Edition #01
+    qualifiers.sort(
+      (a, b) => a.dateKey.localeCompare(b.dateKey) || a.joinedAt.localeCompare(b.joinedAt),
+    );
+
+    let count = 0;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const q of qualifiers) {
+        const unlockedIso = `${q.dateKey}T12:00:00.000Z`;
+        const inserted = this.insertUserBadgeUnlocked({
+          userId: q.userId,
+          badgeId: badge.id,
+          isPhysical: badge.isPhysical,
+          unlockedAt: unlockedIso,
+        });
+        if (inserted) count += 1;
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+    return count;
+  }
+
+  backfillAllBadges(now: Date = this.getNow()): number {
+    const definitions = this.listBadgeDefinitions(false).filter((b) => b.rule.type !== 'manual');
+    let total = 0;
+    for (const def of definitions) {
+      total += this.backfillBadgeForAllUsers(def, now);
+    }
+    return total;
+  }
+
+  grantManualBadge(
+    input: {
+      badgeId: string;
+      userId: string;
+      grantedBy: string;
+      dedication?: string;
+      physicalStatus?: PhysicalBadgeStatus;
+    },
+    now: Date = this.getNow(),
+  ): UserBadgeRecord {
+    const badge = this.getBadgeDefinitionById(input.badgeId);
+    if (!badge) throw new Error('BADGE_NOT_FOUND');
+    const targetUser = this.getUserById(input.userId, now);
+    if (!targetUser) throw new Error('USER_NOT_FOUND');
+
+    const nowIso = now.toISOString();
+    const desiredStatus: PhysicalBadgeStatus = isPhysicalBadgeStatus(input.physicalStatus)
+      ? input.physicalStatus
+      : badge.isPhysical
+        ? 'queued'
+        : 'none';
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = this.db
+        .prepare(
+          `SELECT user_id, badge_id, edition_number, unlocked_at, granted_by, dedication, physical_status, physical_updated_at
+           FROM user_badges
+           WHERE user_id = ? AND badge_id = ?`,
+        )
+        .get(input.userId, input.badgeId) as unknown as UserBadgeRow | undefined;
+
+      if (existing) {
+        const cleanDedication =
+          input.dedication !== undefined ? input.dedication.trim().slice(0, 90) : existing.dedication;
+        this.db
+          .prepare(
+            `UPDATE user_badges
+             SET dedication = ?, physical_status = ?, physical_updated_at = ?
+             WHERE user_id = ? AND badge_id = ?`,
+          )
+          .run(cleanDedication, desiredStatus, nowIso, input.userId, input.badgeId);
+        this.db.exec('COMMIT');
+        const updated = this.db
+          .prepare(
+            `SELECT user_id, badge_id, edition_number, unlocked_at, granted_by, dedication, physical_status, physical_updated_at
+             FROM user_badges
+             WHERE user_id = ? AND badge_id = ?`,
+          )
+          .get(input.userId, input.badgeId) as unknown as UserBadgeRow;
+        return mapUserBadgeRow(updated);
+      }
+
+      const inserted = this.insertUserBadgeUnlocked({
+        userId: input.userId,
+        badgeId: input.badgeId,
+        isPhysical: badge.isPhysical,
+        unlockedAt: nowIso,
+        grantedBy: input.grantedBy,
+        dedication: input.dedication,
+        physicalStatus: desiredStatus,
+      });
+      this.db.exec('COMMIT');
+      if (!inserted) throw new Error('BADGE_GRANT_FAILED');
+      return inserted;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  updateUserBadgePhysicalStatus(
+    userId: string,
+    badgeId: string,
+    status: PhysicalBadgeStatus,
+    dedication?: string,
+    now: Date = this.getNow(),
+  ): UserBadgeRecord | null {
+    if (!isPhysicalBadgeStatus(status)) throw new Error('INVALID_PHYSICAL_STATUS');
+    const existing = this.db
+      .prepare(
+        `SELECT user_id, badge_id, edition_number, unlocked_at, granted_by, dedication, physical_status, physical_updated_at
+         FROM user_badges
+         WHERE user_id = ? AND badge_id = ?`,
+      )
+      .get(userId, badgeId) as unknown as UserBadgeRow | undefined;
+    if (!existing) return null;
+
+    const nextDedication =
+      dedication !== undefined ? dedication.trim().slice(0, 90) : existing.dedication;
+    const nowIso = now.toISOString();
+    this.db
+      .prepare(
+        `UPDATE user_badges
+         SET physical_status = ?, dedication = ?, physical_updated_at = ?
+         WHERE user_id = ? AND badge_id = ?`,
+      )
+      .run(status, nextDedication, nowIso, userId, badgeId);
+
+    const row = this.db
+      .prepare(
+        `SELECT user_id, badge_id, edition_number, unlocked_at, granted_by, dedication, physical_status, physical_updated_at
+         FROM user_badges
+         WHERE user_id = ? AND badge_id = ?`,
+      )
+      .get(userId, badgeId) as unknown as UserBadgeRow;
+    return mapUserBadgeRow(row);
+  }
+
+  setPinnedBadge(userId: string, badgeId: string | null): PublicUser | null {
+    const existing = this.getUserById(userId);
+    if (!existing) return null;
+
+    if (badgeId !== null) {
+      const owned = this.db
+        .prepare('SELECT 1 AS found FROM user_badges WHERE user_id = ? AND badge_id = ?')
+        .get(userId, badgeId);
+      if (!owned) throw new Error('BADGE_NOT_OWNED');
+    }
+
+    this.db
+      .prepare('UPDATE users SET pinned_badge_id = ? WHERE id = ?')
+      .run(badgeId, userId);
+
+    return {
+      ...existing,
+      pinnedBadgeId: badgeId,
+    };
+  }
+
   private mapInternalUser(row: UserRow, now: Date = this.getNow()): InternalUser {
     return {
       id: row.id,
@@ -2643,6 +3258,7 @@ export class BarClubDb {
       joinedAt: row.joined_at,
       targets: this.getUserTargets(row.id, now),
       hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
+      pinnedBadgeId: row.pinned_badge_id ?? null,
     };
   }
 
@@ -2677,6 +3293,47 @@ function mapExerciseRow(row: ExerciseRow): ExerciseDefinition {
     icon,
     sortOrder: row.sort_order,
     active: row.active === 1,
+  };
+}
+
+function mapBadgeDefinitionRow(row: BadgeDefinitionRow): BadgeDefinitionRecord {
+  let parsedRule: BadgeRule = { type: 'manual' };
+  try {
+    const raw: unknown = JSON.parse(row.rule_json);
+    const validated = validateBadgeRule(raw);
+    if (validated.ok) parsedRule = validated.rule;
+  } catch {
+    parsedRule = { type: 'manual' };
+  }
+
+  return {
+    id: row.id,
+    source: row.source === 'custom' ? 'custom' : 'builtin',
+    name: row.name,
+    description: row.description,
+    category: isBadgeCategory(row.category) ? row.category : 'special',
+    tier: isBadgeTier(row.tier) ? row.tier : 'bronze',
+    shape: isBadgeShape(row.shape) ? row.shape : 'coin',
+    material: isBadgeMaterial(row.material) ? row.material : 'bronze',
+    icon: isBadgeIconKind(row.icon) ? row.icon : 'trophy',
+    rule: parsedRule,
+    isPhysical: row.is_physical === 1,
+    sortOrder: row.sort_order,
+    active: row.active === 1,
+    createdAt: row.created_at,
+  };
+}
+
+function mapUserBadgeRow(row: UserBadgeRow): UserBadgeRecord {
+  return {
+    userId: row.user_id,
+    badgeId: row.badge_id,
+    editionNumber: Math.max(1, Number(row.edition_number ?? 1)),
+    unlockedAt: row.unlocked_at,
+    grantedBy: row.granted_by ?? null,
+    dedication: row.dedication ?? '',
+    physicalStatus: isPhysicalBadgeStatus(row.physical_status) ? row.physical_status : 'none',
+    physicalUpdatedAt: row.physical_updated_at ?? null,
   };
 }
 
