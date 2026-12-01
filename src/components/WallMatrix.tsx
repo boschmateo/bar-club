@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AppState, MemberStats, SessionPeriod } from '../types';
 import { SESSION_PERIODS } from '../types';
+import type { DayWindowSchedule } from '../lib/dates';
 import {
+  SLOT_DISPLAY_NAMES,
   formatMonthHeading,
   formatShortDate,
+  formatSlotLockReason,
   formatWeekdayShort,
+  formatWindowRange,
   getDaysInMonth,
   getRecentWorkdays,
-  isEditableDate,
+  isSlotEditableNow,
   isWeekendKey,
   parseDateKey,
 } from '../lib/dates';
@@ -25,6 +29,7 @@ interface WallMatrixProps {
   state: AppState;
   rankedStats: MemberStats[];
   todayKey: string;
+  daySchedule: DayWindowSchedule;
   currentUserId: string | null;
   onToggleOwnSession: (dateKey: string, period: SessionPeriod) => void;
   onInspectMemberOnBoard: (dateKey: string, memberId: string) => void;
@@ -37,6 +42,7 @@ export function WallMatrix({
   state,
   rankedStats,
   todayKey,
+  daySchedule,
   currentUserId,
   onToggleOwnSession,
   onInspectMemberOnBoard,
@@ -83,13 +89,26 @@ export function WallMatrix({
               ? `Last ${dateKeys.length} ${showWeekends ? 'days' : 'office days'} side by side.`
               : `${formatMonthHeading(currentYear, currentMonth)} to date.`}{' '}
             {currentUserId ? (
-              'Click any AM, PM, or Night slice for today or yesterday on your highlighted row to toggle.'
+              daySchedule.activeSlot ? (
+                <>
+                  Live now: <strong>{SLOT_DISPLAY_NAMES[daySchedule.activeSlot]}</strong> (
+                  {formatWindowRange(daySchedule.slots[daySchedule.activeSlot])}). Click today’s
+                  live slice on your highlighted row to toggle.
+                </>
+              ) : (
+                <>
+                  No block is live right now —{' '}
+                  <strong>{SLOT_DISPLAY_NAMES[daySchedule.nextOpening.slot]}</strong> opens at{' '}
+                  {daySchedule.nextOpening.start}
+                  {daySchedule.nextOpening.tomorrow ? ' tomorrow' : ''}.
+                </>
+              )
             ) : (
               <>
                 <button type="button" className="link-btn" onClick={() => onOpenAuth('login')}>
                   Sign in
                 </button>{' '}
-                to toggle your own sessions directly from the grid.
+                to toggle today’s live session directly from the grid.
               </>
             )}
           </p>
@@ -189,8 +208,6 @@ export function WallMatrix({
                     const statuses = { am: amSt, pm: pmSt, night: ntSt };
                     const full = amSt.done && pmSt.done && ntSt.done;
                     const wknd = isWeekendKey(dateKey);
-                    const editable = isEditableDate(dateKey, todayKey);
-                    const canToggle = isMe && editable;
 
                     return (
                       <td
@@ -200,6 +217,11 @@ export function WallMatrix({
                         <div className={`matrix-tile is-three ${full ? 'is-full' : ''}`}>
                           {SESSION_PERIODS.map((slot) => {
                             const st = statuses[slot];
+                            const slotEditable = isSlotEditableNow(dateKey, slot, daySchedule);
+                            const canToggle = isMe && slotEditable;
+                            const lockReason = !slotEditable
+                              ? formatSlotLockReason(dateKey, slot, daySchedule)
+                              : '';
                             const summary = st.done
                               ? st.bonusCount > 0
                                 ? `Complete (${st.completedCount}/${st.requiredCount}, +${st.bonusCount} bonus)`
@@ -207,18 +229,18 @@ export function WallMatrix({
                               : `${st.completedCount}/${st.requiredCount}`;
                             const suffix = canToggle
                               ? st.done
-                                ? ' (click to uncheck)'
+                                ? ` (live until ${daySchedule.slots[slot].end} — click to uncheck)`
                                 : isSubsetCatalog
-                                  ? ` (click to complete ${st.requiredCount})`
-                                  : ' (click to toggle)'
+                                  ? ` (live until ${daySchedule.slots[slot].end} — click to complete ${st.requiredCount})`
+                                  : ` (live until ${daySchedule.slots[slot].end} — click to toggle)`
                               : isMe
-                                ? ' (locked — only today and yesterday can be edited)'
+                                ? ` (locked — ${lockReason})`
                                 : '';
                             return (
                               <button
                                 key={slot}
                                 type="button"
-                                className={`matrix-half is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''} ${!canToggle ? 'is-readonly' : ''} ${isMe && !editable ? 'is-locked' : ''}`}
+                                className={`matrix-half is-${slot} ${st.done ? 'is-done' : st.completedCount > 0 ? 'is-partial' : ''} ${!canToggle ? 'is-readonly' : ''} ${isMe && !slotEditable ? 'is-locked' : ''} ${canToggle ? 'is-live-slice' : ''}`}
                                 disabled={!canToggle}
                                 onClick={() => {
                                   if (!canToggle) return;
@@ -226,7 +248,7 @@ export function WallMatrix({
                                   onToggleOwnSession(dateKey, slot);
                                 }}
                                 title={`${item.member.name} · ${formatShortDate(dateKey)} ${SLOT_NAMES[slot]}: ${summary}${suffix}`}
-                                aria-label={`${item.member.name} ${SLOT_NAMES[slot]} session for ${formatShortDate(dateKey)}${isMe && !editable ? ' (locked)' : ''}`}
+                                aria-label={`${item.member.name} ${SLOT_NAMES[slot]} session for ${formatShortDate(dateKey)}${isMe && !slotEditable ? ' (locked)' : ''}`}
                               >
                                 {st.done ? (
                                   <CheckIcon size={9} />
@@ -279,8 +301,8 @@ export function WallMatrix({
         </div>
         <span className="matrix-tip">
           {isSubsetCatalog
-            ? `Any ${effectiveRequired} of ${activeExercises.length} workouts completes a slot. You can only toggle your own sessions for today and yesterday.`
-            : 'You can only toggle your own sessions for today and yesterday.'}
+            ? `Any ${effectiveRequired} of ${activeExercises.length} workouts completes a slot. Only today’s currently active block can be toggled.`
+            : 'Only today’s currently active time block can be toggled. Past and upcoming blocks are locked.'}
         </span>
       </div>
     </section>

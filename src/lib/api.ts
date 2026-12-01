@@ -140,17 +140,31 @@ export function updateProfile(payload: {
   });
 }
 
+export function saveSlotLog(
+  dateKey: string,
+  slot: SessionPeriod,
+  checks: Record<string, boolean>,
+  options?: RetryOptions,
+): Promise<{ ok: boolean; dateKey: string; slot: SessionPeriod; dayLog: DayLog }> {
+  return requestJsonWithTransientRetry(
+    `/api/logs/${dateKey}/${slot}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(checks),
+    },
+    { retryDelaysMs: options?.retryDelaysMs ?? [350, 800], fetchImpl: options?.fetchImpl },
+  );
+}
+
 export function saveDayLog(
   dateKey: string,
   slots: Record<SessionPeriod, Record<string, boolean>>,
   options?: RetryOptions,
 ): Promise<{ ok: boolean; dateKey: string; dayLog: DayLog }> {
-  const tz = getClientTimezone();
   return requestJsonWithTransientRetry(
     `/api/logs/${dateKey}`,
     {
       method: 'PUT',
-      headers: tz ? { 'X-Timezone': tz } : undefined,
       body: JSON.stringify(slots),
     },
     { retryDelaysMs: options?.retryDelaysMs ?? [350, 800], fetchImpl: options?.fetchImpl },

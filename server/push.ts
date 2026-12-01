@@ -296,17 +296,19 @@ export class PushService {
           requiredCount,
         );
         const targetsLine = formatTargetsLine(user, visibleExercises, clock.dateKey);
+        const closingTime = settings.sessionWindows[slot].end;
+        const closingPrefix = `Closes at ${closingTime} — `;
         let body: string;
         if (visibleExercises.length > requiredCount) {
           body =
             completedCount > 0
-              ? `${remaining} more workout${remaining === 1 ? '' : 's'} to finish (${completedCount}/${requiredCount} done) · ${targetsLine}`
-              : `Pick any ${requiredCount} of ${visibleExercises.length}: ${targetsLine}`;
+              ? `${closingPrefix}${remaining} more workout${remaining === 1 ? '' : 's'} to finish (${completedCount}/${requiredCount} done) · ${targetsLine}`
+              : `${closingPrefix}pick any ${requiredCount} of ${visibleExercises.length}: ${targetsLine}`;
         } else {
           body =
             slot === 'night'
-              ? `Finish your day strong: ${targetsLine}`
-              : `Time to hit the bar: ${targetsLine}`;
+              ? `${closingPrefix}finish your day strong: ${targetsLine}`
+              : `${closingPrefix}time to hit the bar: ${targetsLine}`;
         }
 
         const res = await this.sendToUser(user.id, {

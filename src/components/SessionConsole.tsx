@@ -7,13 +7,19 @@ import type {
   SessionPeriod,
 } from '../types';
 import { SESSION_PERIODS } from '../types';
+import type { DayWindowSchedule } from '../lib/dates';
 import {
+  SLOT_DISPLAY_NAMES,
   addDays,
+  formatCountdown,
   formatLongDate,
-  isEditableDate,
+  formatSlotLockReason,
+  formatWindowRange,
+  getSlotStateForDate,
   isLockedPastDate,
   isWeekendKey,
 } from '../lib/dates';
+import { getClientTimezone } from '../lib/api';
 import { triggerHaptic } from '../lib/audio';
 import {
   formatExerciseAmount,
@@ -30,6 +36,7 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ClockIcon,
   ExerciseGlyph,
   FlameIcon,
   LockIcon,
@@ -45,6 +52,7 @@ interface SessionConsoleProps {
   requiredExercisesPerSession?: number;
   selectedDate: string;
   todayKey: string;
+  daySchedule: DayWindowSchedule;
   dayLog: DayLog;
   timerStartSignal?: number;
   onSelectDate: (dateKey: string) => void;
@@ -70,6 +78,7 @@ export function SessionConsole({
   requiredExercisesPerSession,
   selectedDate,
   todayKey,
+  daySchedule,
   dayLog,
   timerStartSignal,
   onSelectDate,
@@ -96,14 +105,11 @@ export function SessionConsole({
   const isToday = selectedDate === todayKey;
   const isFuture = selectedDate > todayKey;
   const isLockedPast = isLockedPastDate(selectedDate, todayKey);
-  const dateEditable = isEditableDate(selectedDate, todayKey);
   const weekend = isWeekendKey(selectedDate);
-  const canEdit = Boolean(currentUser) && dateEditable;
-  const lockTooltip = isLockedPast
-    ? 'Locked — you can only edit logs for today and yesterday.'
-    : isFuture
-      ? 'Cannot log future dates.'
-      : undefined;
+  const activeSlotToday = isToday ? daySchedule.activeSlot : null;
+  const activeSlotState = activeSlotToday ? daySchedule.slots[activeSlotToday] : null;
+  const browserTz = getClientTimezone();
+  const showClubTzHint = Boolean(browserTz && browserTz !== daySchedule.timezone);
 
   const slotStatuses = {
     am: getSlotStatus(dayLog.am, activeExercises, requiredExercisesPerSession),
@@ -116,26 +122,37 @@ export function SessionConsole({
     (slotStatuses.night.done ? 1 : 0);
   const fullDayDone = Boolean(currentUser) && completedSlotsCount === 3;
 
-  // Smart default stopwatch & mobile tab slot based on time of day & completion
-  const hour = new Date().getHours();
-  const preferredByHour: SessionPeriod = hour < 12 ? 'am' : hour < 18 ? 'pm' : 'night';
-  const defaultTimerPeriod: SessionPeriod =
-    !slotStatuses[preferredByHour].done
-      ? preferredByHour
-      : (SESSION_PERIODS.find((p) => !slotStatuses[p].done) ?? preferredByHour);
+  // On mobile, focus the currently live block (or next upcoming block if in a gap)
+  const smartMobileSlot: SessionPeriod = isToday
+    ? (daySchedule.activeSlot ?? daySchedule.nextSlot ?? 'night')
+    : 'am';
 
-  const [mobilePeriod, setMobilePeriod] = useState<SessionPeriod>(defaultTimerPeriod);
+  const [mobilePeriod, setMobilePeriod] = useState<SessionPeriod>(smartMobileSlot);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const lastFocusKeyRef = useRef(`${currentUser?.id ?? 'guest'}:${selectedDate}`);
+  const lastLiveTransitionRef = useRef<string>(
+    isToday ? `${daySchedule.activeSlot ?? 'none'}:${daySchedule.nextSlot ?? 'none'}` : 'other',
+  );
 
-  // When switching days or signing in, refocus the smartest incomplete period on mobile
+  // Refocus mobile tab when switching days, signing in, or crossing a live window boundary
   useEffect(() => {
     const focusKey = `${currentUser?.id ?? 'guest'}:${selectedDate}`;
-    if (lastFocusKeyRef.current !== focusKey) {
+    const liveKey = isToday
+      ? `${daySchedule.activeSlot ?? 'none'}:${daySchedule.nextSlot ?? 'none'}`
+      : 'other';
+    if (lastFocusKeyRef.current !== focusKey || lastLiveTransitionRef.current !== liveKey) {
       lastFocusKeyRef.current = focusKey;
-      setMobilePeriod(defaultTimerPeriod);
+      lastLiveTransitionRef.current = liveKey;
+      setMobilePeriod(smartMobileSlot);
     }
-  }, [currentUser?.id, selectedDate, defaultTimerPeriod]);
+  }, [
+    currentUser?.id,
+    selectedDate,
+    isToday,
+    daySchedule.activeSlot,
+    daySchedule.nextSlot,
+    smartMobileSlot,
+  ]);
 
   // User's week number based on first visible exercise
   const sampleWeek =
@@ -172,6 +189,12 @@ export function SessionConsole({
     const { title, short, Icon } = SLOT_META[period];
     const session = dayLog[period];
     const status = slotStatuses[period];
+    const slotState = getSlotStateForDate(selectedDate, period, daySchedule);
+    const isOpen = isToday && slotState.status === 'open';
+    const isClosed = !isFuture && slotState.status === 'closed';
+    const isUpcoming = isFuture || slotState.status === 'upcoming';
+    const isNextUpToday = isToday && isUpcoming && daySchedule.nextSlot === period;
+    const lockReason = !isOpen ? formatSlotLockReason(selectedDate, period, daySchedule) : undefined;
     const isMobileActive = mobilePeriod === period;
     const remainingToDone = Math.max(0, status.requiredCount - status.completedCount);
     const nextToCheck = selectExercisesToCompleteSlot(
@@ -183,29 +206,52 @@ export function SessionConsole({
     const slotExercises = activeExercises.filter(
       (ex) => visibleIdSet.has(ex.id) || Boolean(session.exercises[ex.id]?.completed),
     );
-    const masterLabel = !currentUser
-      ? 'Join'
-      : status.done
-        ? `${short} Done`
-        : isSubsetVisible
-          ? status.completedCount === 0
-            ? `Complete ${status.requiredCount}`
-            : `Finish +${remainingToDone}`
-          : status.completedCount > 0 && remainingToDone < status.requiredCount
-            ? `Finish +${remainingToDone}`
-            : `All ${short}`;
-    const masterTitle = !currentUser
-      ? 'Create an account to log sessions'
-      : status.done
-        ? `Uncheck ${title} (${status.completedCount} logged)`
-        : isSubsetVisible && nextToCheck.length > 0
-          ? `Check ${nextToCheck.map((e) => e.name).join(', ')} to finish ${title} (${status.requiredCount}/${status.requiredCount})`
-          : `Mark ${title} workouts done`;
+    const masterLabel = !isOpen
+      ? isClosed
+        ? status.done
+          ? 'Locked ✓'
+          : isToday
+            ? `Closed at ${slotState.end}`
+            : 'Locked'
+        : `Opens at ${slotState.start}`
+      : !currentUser
+        ? 'Join'
+        : status.done
+          ? `${short} Done`
+          : isSubsetVisible
+            ? status.completedCount === 0
+              ? `Complete ${status.requiredCount}`
+              : `Finish +${remainingToDone}`
+            : status.completedCount > 0 && remainingToDone < status.requiredCount
+              ? `Finish +${remainingToDone}`
+              : `All ${short}`;
+    const masterTitle = !isOpen
+      ? lockReason
+      : !currentUser
+        ? 'Create an account to log sessions'
+        : status.done
+          ? `Uncheck ${title} (${status.completedCount} logged)`
+          : isSubsetVisible && nextToCheck.length > 0
+            ? `Check ${nextToCheck.map((e) => e.name).join(', ')} to finish ${title} (${status.requiredCount}/${status.requiredCount})`
+            : `Mark ${title} workouts done`;
+
+    const countdownText = isOpen ? formatCountdown(slotState.remainingMs) : '';
 
     return (
       <div
         key={period}
-        className={`session-panel is-${period} ${status.done ? 'is-complete' : ''} ${isMobileActive ? 'is-mobile-active' : ''}`}
+        className={[
+          'session-panel',
+          `is-${period}`,
+          status.done && 'is-complete',
+          isOpen && 'is-live',
+          isOpen && slotState.isUrgent && 'is-urgent',
+          isClosed && (status.done ? 'is-closed-done' : 'is-closed-missed'),
+          isUpcoming && 'is-upcoming',
+          isMobileActive && 'is-mobile-active',
+        ]
+          .filter(Boolean)
+          .join(' ')}
       >
         <div className="session-head">
           <div className="session-title-group">
@@ -228,21 +274,59 @@ export function SessionConsole({
             </span>
           </div>
 
+          <div className="session-window-row">
+            {isOpen ? (
+              <span
+                className={`slot-window-pill is-live is-${period} ${slotState.isUrgent ? 'is-urgent' : ''}`}
+                title={`Live until ${slotState.end} (${daySchedule.timezone})`}
+              >
+                <span className="live-dot" aria-hidden="true" />
+                <span>
+                  {slotState.isUrgent
+                    ? `${countdownText} left`
+                    : `Live · ${countdownText} left`}
+                </span>
+              </span>
+            ) : isClosed ? (
+              status.done ? (
+                <span className="slot-window-pill is-locked-done" title={lockReason}>
+                  <LockIcon size={11} />
+                  <span>Locked ✓</span>
+                </span>
+              ) : (
+                <span className="slot-window-pill is-missed" title={lockReason}>
+                  <LockIcon size={11} />
+                  <span>{isToday ? `Missed · Closed at ${slotState.end}` : 'Missed'}</span>
+                </span>
+              )
+            ) : (
+              <span className="slot-window-pill is-upcoming" title={lockReason}>
+                <ClockIcon size={11} />
+                <span>
+                  {isNextUpToday
+                    ? `Opens at ${slotState.start} · in ${formatCountdown(slotState.remainingMs)}`
+                    : `Opens at ${slotState.start}`}
+                </span>
+              </span>
+            )}
+            <span className="slot-window-hours">{formatWindowRange(slotState)}</span>
+          </div>
+
           <button
             type="button"
-            className={`session-master-btn is-${period} ${status.done ? 'is-checked' : ''} ${isLockedPast ? 'is-locked' : ''}`}
+            className={`session-master-btn is-${period} ${status.done ? 'is-checked' : ''} ${!isOpen ? 'is-locked' : ''}`}
             onClick={() => (currentUser ? onToggleWholeSession(period) : onOpenAuth('register'))}
-            disabled={!dateEditable}
-            title={lockTooltip ?? masterTitle}
+            disabled={!isOpen}
+            title={masterTitle}
           >
-            {isLockedPast ? <LockIcon size={12} /> : <CheckIcon size={13} />}
-            <span>
-              {isLockedPast
-                ? status.done
-                  ? `${short} Done`
-                  : 'Locked'
-                : masterLabel}
-            </span>
+            {isClosed ? (
+              <LockIcon size={12} />
+            ) : isUpcoming ? (
+              <ClockIcon size={12} />
+            ) : (
+              <CheckIcon size={13} />
+            )}
+            <span>{masterLabel}</span>
           </button>
         </div>
 
@@ -262,8 +346,8 @@ export function SessionConsole({
                 onClick={() =>
                   currentUser ? onToggleExercise(period, ex.id) : onOpenAuth('register')
                 }
-                disabled={!dateEditable}
-                title={lockTooltip}
+                disabled={!isOpen}
+                title={lockReason}
                 aria-pressed={checked}
               >
                 <span className="exercise-check">
@@ -277,7 +361,7 @@ export function SessionConsole({
                   {!currentUser
                     ? checked
                       ? 'Done'
-                      : dateEditable
+                      : isOpen
                         ? 'Join to log'
                         : ''
                     : checked
@@ -317,9 +401,32 @@ export function SessionConsole({
           <div className="console-title-row">
             <h1>{formatLongDate(selectedDate)}</h1>
             {isToday && <span className="status-tag is-today">Today</span>}
-            {!isToday && dateEditable && <span className="status-tag is-past">Backfill</span>}
+            {isToday && activeSlotToday && activeSlotState && (
+              <span
+                className={`status-tag is-live-now is-${activeSlotToday} ${activeSlotState.isUrgent ? 'is-urgent' : ''}`}
+                title={`${SLOT_DISPLAY_NAMES[activeSlotToday]} closes at ${activeSlotState.end} (${daySchedule.timezone})`}
+              >
+                <span className="live-dot" aria-hidden="true" />
+                <span>
+                  {SLOT_META[activeSlotToday].short} ·{' '}
+                  {formatCountdown(activeSlotState.remainingMs)} left
+                </span>
+              </span>
+            )}
+            {isToday && !activeSlotToday && (
+              <span className="status-tag is-between">
+                <ClockIcon size={11} />
+                <span>
+                  {SLOT_META[daySchedule.nextOpening.slot].short} opens at{' '}
+                  {daySchedule.nextOpening.start}
+                </span>
+              </span>
+            )}
             {isLockedPast && (
-              <span className="status-tag is-locked" title={lockTooltip}>
+              <span
+                className="status-tag is-locked"
+                title="Read-only history — only today's active time block can be logged."
+              >
                 <LockIcon size={11} />
                 <span>Locked · Read-only</span>
               </span>
@@ -381,7 +488,7 @@ export function SessionConsole({
             <p className="console-sub console-lock-note">
               <LockIcon size={13} />
               <span>
-                Read-only history — logs can only be edited for today and yesterday.{' '}
+                Read-only history — workouts can only be logged during today’s active time block.{' '}
                 <button
                   type="button"
                   className="link-btn"
@@ -413,6 +520,9 @@ export function SessionConsole({
                   · {progressionNote}
                 </span>
               ) : null}
+              {showClubTzHint ? (
+                <span className="club-tz-hint"> · Club clock: {daySchedule.timezone}</span>
+              ) : null}
             </p>
           )
         ) : (
@@ -427,6 +537,21 @@ export function SessionConsole({
             </button>{' '}
             to log sessions.
           </p>
+        )}
+
+        {isToday && !activeSlotToday && (
+          <div className="console-gap-banner" role="status">
+            <ClockIcon size={13} />
+            <span>
+              Between blocks —{' '}
+              <strong>{SLOT_DISPLAY_NAMES[daySchedule.nextOpening.slot]}</strong> opens at{' '}
+              <strong>{daySchedule.nextOpening.start}</strong>
+              {daySchedule.nextOpening.tomorrow
+                ? ' tomorrow'
+                : ` (in ${formatCountdown(daySchedule.nextOpening.msUntilOpen)})`}
+              {showClubTzHint ? ` · ${daySchedule.timezone}` : ''}.
+            </span>
+          </div>
         )}
 
         <div
@@ -453,6 +578,10 @@ export function SessionConsole({
         {SESSION_PERIODS.map((slot) => {
           const { short, Icon } = SLOT_META[slot];
           const st = slotStatuses[slot];
+          const slotState = getSlotStateForDate(selectedDate, slot, daySchedule);
+          const isSlotLive = isToday && slotState.status === 'open';
+          const isSlotClosed = !isFuture && slotState.status === 'closed';
+          const isSlotUpcoming = isFuture || slotState.status === 'upcoming';
           const isSelected = mobilePeriod === slot;
           return (
             <button
@@ -460,13 +589,28 @@ export function SessionConsole({
               type="button"
               role="tab"
               aria-selected={isSelected}
-              className={`mobile-slot-tab is-${slot} ${isSelected ? 'is-selected' : ''} ${st.done ? 'is-done' : ''}`}
+              className={[
+                'mobile-slot-tab',
+                `is-${slot}`,
+                isSelected && 'is-selected',
+                st.done && 'is-done',
+                isSlotLive && 'is-live',
+                isSlotLive && slotState.isUrgent && 'is-urgent',
+                isSlotClosed && 'is-closed',
+                isSlotUpcoming && 'is-upcoming',
+              ]
+                .filter(Boolean)
+                .join(' ')}
               onClick={() => {
                 triggerHaptic('tap');
                 setMobilePeriod(slot);
               }}
             >
-              <Icon size={14} />
+              {isSlotLive ? (
+                <span className="live-dot" aria-hidden="true" />
+              ) : (
+                <Icon size={14} />
+              )}
               <span className="mobile-slot-label">{short}</span>
               <span className="mobile-slot-badge">
                 {st.done ? (
@@ -476,6 +620,8 @@ export function SessionConsole({
                       <span className="mobile-slot-bonus">+{st.bonusCount}</span>
                     ) : null}
                   </>
+                ) : isSlotClosed ? (
+                  <LockIcon size={10} />
                 ) : (
                   `${st.completedCount}/${st.requiredCount}`
                 )}
@@ -498,12 +644,10 @@ export function SessionConsole({
           timedExercises={timedExercises}
           currentUser={currentUser}
           selectedDate={selectedDate}
+          todayKey={todayKey}
+          daySchedule={daySchedule}
           dayLog={dayLog}
-          defaultPeriod={defaultTimerPeriod}
-          syncedPeriod={mobilePeriod}
-          canEdit={canEdit}
           startSignal={timerStartSignal}
-          onChangeTargetPeriod={setMobilePeriod}
           onLogTimedExercise={onLogTimedExercise}
         />
       )}

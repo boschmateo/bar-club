@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DayLog, ExerciseDefinition, Member, SessionPeriod } from '../types';
 import { SESSION_PERIODS } from '../types';
+import type { DayWindowSchedule } from '../lib/dates';
+import { SLOT_DISPLAY_NAMES, formatSlotLockReason } from '../lib/dates';
 import { playTimerCue, triggerHaptic } from '../lib/audio';
 import { getUserExerciseTarget } from '../lib/stats';
 import {
   CheckIcon,
   ExerciseGlyph,
+  LockIcon,
   PauseIcon,
   PlayIcon,
   ResetIcon,
@@ -17,12 +20,10 @@ interface HangTimerProps {
   timedExercises: ExerciseDefinition[];
   currentUser: Member | null;
   selectedDate: string;
+  todayKey: string;
+  daySchedule: DayWindowSchedule;
   dayLog: DayLog;
-  defaultPeriod: SessionPeriod;
-  syncedPeriod?: SessionPeriod;
-  canEdit: boolean;
   startSignal?: number;
-  onChangeTargetPeriod?: (period: SessionPeriod) => void;
   onLogTimedExercise: (period: SessionPeriod, exerciseId: string) => void;
 }
 
@@ -36,17 +37,19 @@ export function HangTimer({
   timedExercises,
   currentUser,
   selectedDate,
+  todayKey,
+  daySchedule,
   dayLog,
-  defaultPeriod,
-  syncedPeriod,
-  canEdit,
   startSignal,
-  onChangeTargetPeriod,
   onLogTimedExercise,
 }: HangTimerProps) {
   const [selectedExId, setSelectedExId] = useState<string>(timedExercises[0]?.id ?? '');
   const activeExercise =
     timedExercises.find((e) => e.id === selectedExId) ?? timedExercises[0] ?? null;
+
+  const isToday = selectedDate === todayKey;
+  const activeSlot = isToday ? daySchedule.activeSlot : null;
+  const canAutoLog = Boolean(currentUser) && Boolean(activeSlot);
 
   const targetSeconds = activeExercise
     ? getUserExerciseTarget(currentUser, activeExercise, selectedDate).target
@@ -58,7 +61,6 @@ export function HangTimer({
   const [completed, setCompleted] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [autoLog, setAutoLog] = useState(true);
-  const [targetPeriod, setTargetPeriod] = useState<SessionPeriod>(syncedPeriod ?? defaultPeriod);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const lastStartSignalRef = useRef(startSignal ?? 0);
@@ -67,17 +69,17 @@ export function HangTimer({
   const halfwayFiredRef = useRef(false);
   const latestRef = useRef({
     autoLog,
-    canEdit,
+    canAutoLog,
     soundEnabled,
-    targetPeriod,
+    activeSlot,
     activeExerciseId: activeExercise?.id ?? '',
     onLogTimedExercise,
   });
   latestRef.current = {
     autoLog,
-    canEdit,
+    canAutoLog,
     soundEnabled,
-    targetPeriod,
+    activeSlot,
     activeExerciseId: activeExercise?.id ?? '',
     onLogTimedExercise,
   };
@@ -98,12 +100,6 @@ export function HangTimer({
       setRunning(true);
     }
   }, [startSignal, running, completed, remainingMs, totalMs, soundEnabled]);
-
-  useEffect(() => {
-    if (!running && !completed) {
-      setTargetPeriod(syncedPeriod ?? defaultPeriod);
-    }
-  }, [syncedPeriod, defaultPeriod, running, completed]);
 
   useEffect(() => {
     if (!running) {
@@ -170,8 +166,8 @@ export function HangTimer({
         const latest = latestRef.current;
         if (latest.soundEnabled) playTimerCue('complete');
         triggerHaptic('success');
-        if (latest.autoLog && latest.canEdit && latest.activeExerciseId) {
-          latest.onLogTimedExercise(latest.targetPeriod, latest.activeExerciseId);
+        if (latest.autoLog && latest.canAutoLog && latest.activeSlot && latest.activeExerciseId) {
+          latest.onLogTimedExercise(latest.activeSlot, latest.activeExerciseId);
         }
         return;
       }
@@ -211,16 +207,18 @@ export function HangTimer({
     lastCueSecondRef.current = null;
   };
 
-  const handleSelectPeriod = (slot: SessionPeriod) => {
-    setTargetPeriod(slot);
-    onChangeTargetPeriod?.(slot);
-  };
-
   const progress = Math.min(1, Math.max(0, 1 - remainingMs / totalMs));
   const secondsDisplay = (remainingMs / 1000).toFixed(1).padStart(4, '0');
-  const currentPeriodDone = Boolean(dayLog[targetPeriod].exercises[activeExercise.id]?.completed);
+  const activePeriodDone = activeSlot
+    ? Boolean(dayLog[activeSlot].exercises[activeExercise.id]?.completed)
+    : false;
   const isFinalCountdown = running && remainingMs <= 3000 && remainingMs > 0;
   const isHalfway = running && progress >= 0.5 && !isFinalCountdown;
+  const readonlyReason = !isToday
+    ? selectedDate > todayKey
+      ? 'Upcoming date · auto-check off'
+      : 'Past date · auto-check off'
+    : `No live block · ${SLOT_DISPLAY_NAMES[daySchedule.nextOpening.slot]} opens at ${daySchedule.nextOpening.start}${daySchedule.nextOpening.tomorrow ? ' tomorrow' : ''}`;
 
   return (
     <div
@@ -259,33 +257,47 @@ export function HangTimer({
             </span>
           )}
 
-          <div className="hang-period-toggle" role="group" aria-label="Target session for stopwatch">
-            {SESSION_PERIODS.map((slot) => (
-              <button
-                key={slot}
-                type="button"
-                className={`mini-seg ${targetPeriod === slot ? `is-active is-${slot}` : ''}`}
-                onClick={() => handleSelectPeriod(slot)}
-                disabled={running}
-              >
-                {SLOT_LABELS[slot]}
-              </button>
-            ))}
+          <div
+            className="hang-period-toggle"
+            role="group"
+            aria-label="Active time block for stopwatch"
+          >
+            {SESSION_PERIODS.map((slot) => {
+              const isLiveSlot = activeSlot === slot;
+              const slotTip = isLiveSlot
+                ? `Target locked to live block: ${SLOT_DISPLAY_NAMES[slot]} (closes at ${daySchedule.slots[slot].end})`
+                : formatSlotLockReason(selectedDate, slot, daySchedule);
+              return (
+                <button
+                  key={slot}
+                  type="button"
+                  className={`mini-seg ${isLiveSlot ? `is-active is-${slot}` : 'is-locked-seg'}`}
+                  disabled={!isLiveSlot}
+                  aria-pressed={isLiveSlot}
+                  title={slotTip}
+                >
+                  {SLOT_LABELS[slot]}
+                </button>
+              );
+            })}
           </div>
         </div>
 
         <div className="hang-timer-prefs">
-          {canEdit ? (
+          {canAutoLog && activeSlot ? (
             <label className="hang-autolog">
               <input
                 type="checkbox"
                 checked={autoLog}
                 onChange={(e) => setAutoLog(e.target.checked)}
               />
-              <span>Auto-check {SLOT_LABELS[targetPeriod]}</span>
+              <span>Auto-check {SLOT_LABELS[activeSlot]}</span>
             </label>
           ) : currentUser ? (
-            <span className="hang-readonly-note">Read-only date · auto-check off</span>
+            <span className="hang-readonly-note">
+              <LockIcon size={11} />
+              <span>{readonlyReason}</span>
+            </span>
           ) : null}
           <button
             type="button"
@@ -356,17 +368,17 @@ export function HangTimer({
         <div className="hang-complete-bar" role="status">
           <span className="hang-complete-msg">
             <CheckIcon size={14} />
-            {(autoLog && canEdit) || currentPeriodDone
-              ? `${targetSeconds}s ${activeExercise.name} logged for ${SLOT_LABELS[targetPeriod]}.`
+            {activeSlot && ((autoLog && canAutoLog) || activePeriodDone)
+              ? `${targetSeconds}s ${activeExercise.name} logged for ${SLOT_LABELS[activeSlot]}.`
               : `${targetSeconds}s complete.`}
           </span>
-          {canEdit && !currentPeriodDone && (
+          {canAutoLog && activeSlot && !activePeriodDone && (
             <button
               type="button"
               className="btn btn-emerald-sm"
-              onClick={() => onLogTimedExercise(targetPeriod, activeExercise.id)}
+              onClick={() => onLogTimedExercise(activeSlot, activeExercise.id)}
             >
-              Mark {SLOT_LABELS[targetPeriod]} Done
+              Mark {SLOT_LABELS[activeSlot]} Done
             </button>
           )}
         </div>

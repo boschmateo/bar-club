@@ -30,7 +30,8 @@ describe('Web Push Reminders & Scheduler', () => {
       });
     });
 
-    const server = createAppServer(db, { pushService });
+    const serverNow = new Date('2026-12-01T14:30:00Z'); // 15:30 Europe/Madrid (PM window)
+    const server = createAppServer(db, { pushService, now: () => serverNow });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const { port } = server.address() as AddressInfo;
     const baseUrl = `http://127.0.0.1:${port}`;
@@ -99,27 +100,25 @@ describe('Web Push Reminders & Scheduler', () => {
       }),
     });
 
-    // Tuesday 2026-12-01 10:32 Europe/Madrid = 09:32 UTC -> AM reminder should fire
+    // Tuesday 2026-12-01 10:32 Europe/Madrid = 09:32 UTC -> AM reminder should fire with closing time
     const tuesdayAm = new Date('2026-12-01T09:32:00Z');
     const fired1 = await pushService.evaluateDueReminders(tuesdayAm);
     expect(fired1).toBe(1);
     expect(sentMessages).toHaveLength(2);
     expect(sentMessages[1].payload.title).toContain('Morning Set');
+    expect(sentMessages[1].payload.body).toContain('Closes at 13:00');
 
     // Running again 1 minute later must NOT double-send
     const firedDup = await pushService.evaluateDueReminders(new Date('2026-12-01T09:33:00Z'));
     expect(firedDup).toBe(0);
 
-    // Log PM complete before 16:00 -> PM reminder at 16:02 Madrid (15:02 UTC) must be skipped!
-    await fetch(`${baseUrl}/api/logs/2026-12-01`, {
+    // Log PM complete during PM window (15:30 Madrid) -> PM reminder at 16:02 Madrid (15:02 UTC) must be skipped!
+    const pmLogRes = await fetch(`${baseUrl}/api/logs/2026-12-01/pm`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Cookie: cookie },
-      body: JSON.stringify({
-        am: {},
-        pm: { pull_ups: true, dead_hang: true, push_ups: true },
-        night: {},
-      }),
+      body: JSON.stringify({ pull_ups: true, dead_hang: true, push_ups: true }),
     });
+    expect(pmLogRes.status).toBe(200);
     const firedPmSkipped = await pushService.evaluateDueReminders(new Date('2026-12-01T15:02:00Z'));
     expect(firedPmSkipped).toBe(0);
 
@@ -231,11 +230,12 @@ describe('Web Push Reminders & Scheduler', () => {
         night: { pull_ups: true, dead_hang: true, dips: true, plank: true },
       });
 
-      // 10:32 Madrid (09:32 UTC): AM has only 2/3 -> MUST send nudge
+      // 10:32 Madrid (09:32 UTC): AM has only 2/3 -> MUST send nudge including closing time
       const amSent = await pushService.evaluateDueReminders(new Date('2026-12-01T09:32:00Z'));
       expect(amSent).toBe(1);
       expect(sentMessages).toHaveLength(1);
       expect(sentMessages[0].payload.title).toContain('Morning Set');
+      expect(sentMessages[0].payload.body).toContain('Closes at 13:00');
       expect(sentMessages[0].payload.body).toContain('1 more workout');
 
       // 16:02 Madrid (15:02 UTC): PM has 3 of 5 -> MUST skip!
@@ -246,8 +246,15 @@ describe('Web Push Reminders & Scheduler', () => {
       const nightSent = await pushService.evaluateDueReminders(new Date('2026-12-01T20:02:00Z'));
       expect(nightSent).toBe(0);
 
-      // Lower requiredExercisesPerSession to 2 -> on next day, 2 of 5 skips nudge
-      db.updateSettings({ requiredExercisesPerSession: 2 });
+      // Lower requiredExercisesPerSession to 2 & customize closing times -> reflects custom closing time in copy
+      db.updateSettings({
+        requiredExercisesPerSession: 2,
+        sessionWindows: {
+          am: { start: '07:00', end: '12:15' },
+          pm: { start: '13:00', end: '18:30' },
+          night: { start: '19:30', end: '24:00' },
+        },
+      });
       db.replaceUserDayLog(user, '2026-12-02', {
         am: { dips: true, plank: true },
         pm: { dips: true },
@@ -259,6 +266,11 @@ describe('Web Push Reminders & Scheduler', () => {
 
       const wedPmSent = await pushService.evaluateDueReminders(new Date('2026-12-02T15:02:00Z'));
       expect(wedPmSent).toBe(1);
+      expect(sentMessages[1].payload.body).toContain('Closes at 18:30');
+
+      const wedNightSent = await pushService.evaluateDueReminders(new Date('2026-12-02T20:02:00Z'));
+      expect(wedNightSent).toBe(1);
+      expect(sentMessages[2].payload.body).toContain('Closes at 24:00');
     } finally {
       pushService.stop();
       db.close();

@@ -9,6 +9,46 @@ export const DEFAULT_CLUB_TIMEZONE = 'Europe/Madrid';
 export type SessionPeriod = 'am' | 'pm' | 'night';
 export const SESSION_PERIODS: readonly SessionPeriod[] = ['am', 'pm', 'night'];
 
+export interface SessionWindow {
+  start: string; // HH:MM (00:00..23:59)
+  end: string; // HH:MM (00:01..24:00)
+}
+
+export type SessionWindows = Record<SessionPeriod, SessionWindow>;
+
+export type SlotWindowStatus = 'closed' | 'open' | 'upcoming';
+
+export interface EvaluatedSlotWindow {
+  slot: SessionPeriod;
+  start: string;
+  end: string;
+  startMinutes: number;
+  endMinutes: number;
+  status: SlotWindowStatus;
+}
+
+export interface EvaluatedDayWindows {
+  todayKey: string;
+  timezone: string;
+  minutesSinceMidnight: number;
+  secondsSinceMidnight: number;
+  slots: Record<SessionPeriod, EvaluatedSlotWindow>;
+  activeSlot: SessionPeriod | null;
+  nextSlot: SessionPeriod | null;
+}
+
+export const DEFAULT_SESSION_WINDOWS: SessionWindows = {
+  am: { start: '06:00', end: '13:00' },
+  pm: { start: '13:00', end: '19:00' },
+  night: { start: '19:00', end: '24:00' },
+};
+
+export const SLOT_DISPLAY_NAMES: Record<SessionPeriod, string> = {
+  am: 'Morning AM',
+  pm: 'Afternoon PM',
+  night: 'Night',
+};
+
 export type StreakSchedule = 'weekdays' | 'everyday';
 export type StreakRule = 'full' | 'two' | 'any';
 export type ExerciseUnit = 'reps' | 'seconds';
@@ -82,6 +122,8 @@ export interface ClubSettingsRecord {
   schedule: StreakSchedule;
   streakRule: StreakRule;
   requiredExercisesPerSession: number;
+  clubTimezone: string;
+  sessionWindows: SessionWindows;
   hasInviteCode: boolean;
   inviteCode?: string;
   updatedAt: string;
@@ -136,6 +178,13 @@ interface SettingsRow {
   schedule: string;
   streak_rule: string;
   required_exercises_per_session?: number;
+  club_timezone?: string;
+  am_start?: string;
+  am_end?: string;
+  pm_start?: string;
+  pm_end?: string;
+  night_start?: string;
+  night_end?: string;
   pull_ups_target?: number;
   hang_seconds_target?: number;
   push_ups_target?: number;
@@ -260,19 +309,189 @@ export function isValidTimezone(tz: string): boolean {
   }
 }
 
-export function getDateKeyInTimezone(now: Date, timeZone: string): string {
+export function parseTimeToMinutes(value: string, allowEndOfDay = false): number | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (allowEndOfDay && trimmed === '24:00') return 1440;
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(trimmed);
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+export function validateSessionWindows(
+  windows: SessionWindows,
+): { ok: true; windows: SessionWindows } | { ok: false; error: string } {
+  const parsed = {} as Record<
+    SessionPeriod,
+    { start: string; end: string; startMin: number; endMin: number }
+  >;
+
+  for (const slot of SESSION_PERIODS) {
+    const label = SLOT_DISPLAY_NAMES[slot];
+    const win = windows[slot];
+    if (!win || typeof win.start !== 'string' || typeof win.end !== 'string') {
+      return { ok: false, error: `${label} start and end times are required.` };
+    }
+    const start = win.start.trim();
+    const end = win.end.trim();
+    const startMin = parseTimeToMinutes(start, false);
+    if (startMin === null) {
+      return { ok: false, error: `${label} start time must be in 24-hour HH:MM format.` };
+    }
+    const endMin = parseTimeToMinutes(end, true);
+    if (endMin === null || endMin === 0) {
+      return {
+        ok: false,
+        error: `${label} end time must be in 24-hour HH:MM format (up to 24:00).`,
+      };
+    }
+    if (startMin >= endMin) {
+      return { ok: false, error: `${label} end time must be after its start time.` };
+    }
+    parsed[slot] = { start, end, startMin, endMin };
+  }
+
+  if (parsed.am.endMin > parsed.pm.startMin) {
+    return {
+      ok: false,
+      error: `Afternoon PM must start at or after Morning AM ends (${parsed.am.end}).`,
+    };
+  }
+  if (parsed.pm.endMin > parsed.night.startMin) {
+    return {
+      ok: false,
+      error: `Night must start at or after Afternoon PM ends (${parsed.pm.end}).`,
+    };
+  }
+
+  return {
+    ok: true,
+    windows: {
+      am: { start: parsed.am.start, end: parsed.am.end },
+      pm: { start: parsed.pm.start, end: parsed.pm.end },
+      night: { start: parsed.night.start, end: parsed.night.end },
+    },
+  };
+}
+
+export function getClockInTimezone(
+  now: Date,
+  timeZone: string,
+): {
+  dateKey: string;
+  timezone: string;
+  hours: number;
+  minutes: number;
+  seconds: number;
+  minutesSinceMidnight: number;
+  secondsSinceMidnight: number;
+} {
   const safeTz = isValidTimezone(timeZone) ? timeZone.trim() : DEFAULT_CLUB_TIMEZONE;
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: safeTz,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
   }).formatToParts(now);
   const map = new Map(parts.map((p) => [p.type, p.value]));
   const year = map.get('year') ?? String(now.getUTCFullYear());
   const month = map.get('month') ?? String(now.getUTCMonth() + 1).padStart(2, '0');
   const day = map.get('day') ?? String(now.getUTCDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  const rawHour = map.get('hour') ?? '00';
+  const hours = Number(rawHour === '24' ? '00' : rawHour);
+  const minutes = Number(map.get('minute') ?? '00');
+  const seconds = Number(map.get('second') ?? '00');
+  const minutesSinceMidnight = hours * 60 + minutes;
+  const secondsSinceMidnight = minutesSinceMidnight * 60 + seconds;
+  return {
+    dateKey: `${year}-${month}-${day}`,
+    timezone: safeTz,
+    hours,
+    minutes,
+    seconds,
+    minutesSinceMidnight,
+    secondsSinceMidnight,
+  };
+}
+
+export function getDateKeyInTimezone(now: Date, timeZone: string): string {
+  return getClockInTimezone(now, timeZone).dateKey;
+}
+
+export function evaluateSessionWindows(
+  now: Date,
+  windows: SessionWindows,
+  timeZone: string,
+): EvaluatedDayWindows {
+  const clock = getClockInTimezone(now, timeZone);
+  const validated = validateSessionWindows(windows);
+  const effective = validated.ok ? validated.windows : DEFAULT_SESSION_WINDOWS;
+
+  const slots = {} as Record<SessionPeriod, EvaluatedSlotWindow>;
+  let activeSlot: SessionPeriod | null = null;
+  let nextSlot: SessionPeriod | null = null;
+
+  for (const slot of SESSION_PERIODS) {
+    const win = effective[slot];
+    const startMinutes = parseTimeToMinutes(win.start, false) ?? 0;
+    const endMinutes = parseTimeToMinutes(win.end, true) ?? 1440;
+    const startSec = startMinutes * 60;
+    const endSec = endMinutes * 60;
+
+    let status: SlotWindowStatus;
+    if (clock.secondsSinceMidnight < startSec) {
+      status = 'upcoming';
+      if (nextSlot === null) nextSlot = slot;
+    } else if (clock.secondsSinceMidnight >= endSec) {
+      status = 'closed';
+    } else {
+      status = 'open';
+      activeSlot = slot;
+    }
+
+    slots[slot] = {
+      slot,
+      start: win.start,
+      end: win.end,
+      startMinutes,
+      endMinutes,
+      status,
+    };
+  }
+
+  return {
+    todayKey: clock.dateKey,
+    timezone: clock.timezone,
+    minutesSinceMidnight: clock.minutesSinceMidnight,
+    secondsSinceMidnight: clock.secondsSinceMidnight,
+    slots,
+    activeSlot,
+    nextSlot,
+  };
+}
+
+export function formatSlotLockError(slot: SessionPeriod, evaluated: EvaluatedDayWindows): string {
+  const info = evaluated.slots[slot];
+  const label = SLOT_DISPLAY_NAMES[slot];
+  if (info.status === 'closed') {
+    return `${label} closed at ${info.end} and can no longer be changed.`;
+  }
+  if (info.status === 'upcoming') {
+    return `${label} opens at ${info.start}.`;
+  }
+  return "You can only log workouts during today's active time block.";
+}
+
+export function formatNoActiveWindowError(evaluated: EvaluatedDayWindows): string {
+  if (evaluated.nextSlot) {
+    const nextInfo = evaluated.slots[evaluated.nextSlot];
+    return `${SLOT_DISPLAY_NAMES[evaluated.nextSlot]} opens at ${nextInfo.start}.`;
+  }
+  return `Night closed at ${evaluated.slots.night.end} and can no longer be changed.`;
 }
 
 export function shiftDateKey(dateKey: string, deltaDays: number): string {
@@ -341,6 +560,13 @@ export class BarClubDb {
         schedule TEXT NOT NULL DEFAULT 'weekdays',
         streak_rule TEXT NOT NULL DEFAULT 'full',
         required_exercises_per_session INTEGER NOT NULL DEFAULT 3,
+        club_timezone TEXT NOT NULL DEFAULT 'Europe/Madrid',
+        am_start TEXT NOT NULL DEFAULT '06:00',
+        am_end TEXT NOT NULL DEFAULT '13:00',
+        pm_start TEXT NOT NULL DEFAULT '13:00',
+        pm_end TEXT NOT NULL DEFAULT '19:00',
+        night_start TEXT NOT NULL DEFAULT '19:00',
+        night_end TEXT NOT NULL DEFAULT '24:00',
         pull_ups_target INTEGER NOT NULL DEFAULT 5,
         hang_seconds_target INTEGER NOT NULL DEFAULT 60,
         push_ups_target INTEGER NOT NULL DEFAULT 10,
@@ -447,10 +673,44 @@ export class BarClubDb {
     const settingsCols = this.db
       .prepare('PRAGMA table_info(club_settings)')
       .all() as unknown as Array<{ name: string }>;
-    if (!settingsCols.some((c) => c.name === 'required_exercises_per_session')) {
-      this.db.exec(
+    const settingsMigrations: Array<[string, string]> = [
+      [
+        'required_exercises_per_session',
         `ALTER TABLE club_settings ADD COLUMN required_exercises_per_session INTEGER NOT NULL DEFAULT ${DEFAULT_REQUIRED_EXERCISES};`,
-      );
+      ],
+      [
+        'club_timezone',
+        `ALTER TABLE club_settings ADD COLUMN club_timezone TEXT NOT NULL DEFAULT '${DEFAULT_CLUB_TIMEZONE}';`,
+      ],
+      [
+        'am_start',
+        `ALTER TABLE club_settings ADD COLUMN am_start TEXT NOT NULL DEFAULT '${DEFAULT_SESSION_WINDOWS.am.start}';`,
+      ],
+      [
+        'am_end',
+        `ALTER TABLE club_settings ADD COLUMN am_end TEXT NOT NULL DEFAULT '${DEFAULT_SESSION_WINDOWS.am.end}';`,
+      ],
+      [
+        'pm_start',
+        `ALTER TABLE club_settings ADD COLUMN pm_start TEXT NOT NULL DEFAULT '${DEFAULT_SESSION_WINDOWS.pm.start}';`,
+      ],
+      [
+        'pm_end',
+        `ALTER TABLE club_settings ADD COLUMN pm_end TEXT NOT NULL DEFAULT '${DEFAULT_SESSION_WINDOWS.pm.end}';`,
+      ],
+      [
+        'night_start',
+        `ALTER TABLE club_settings ADD COLUMN night_start TEXT NOT NULL DEFAULT '${DEFAULT_SESSION_WINDOWS.night.start}';`,
+      ],
+      [
+        'night_end',
+        `ALTER TABLE club_settings ADD COLUMN night_end TEXT NOT NULL DEFAULT '${DEFAULT_SESSION_WINDOWS.night.end}';`,
+      ],
+    ];
+    for (const [col, sql] of settingsMigrations) {
+      if (!settingsCols.some((c) => c.name === col)) {
+        this.db.exec(sql);
+      }
     }
 
     const userCols = this.db
@@ -470,10 +730,20 @@ export class BarClubDb {
       this.db
         .prepare(
           `INSERT INTO club_settings
-            (id, club_name, schedule, streak_rule, required_exercises_per_session, pull_ups_target, hang_seconds_target, push_ups_target, invite_code, updated_at)
-           VALUES (1, 'SPBarOffice', 'weekdays', 'full', ?, 5, 60, 10, '', ?)`,
+            (id, club_name, schedule, streak_rule, required_exercises_per_session, club_timezone, am_start, am_end, pm_start, pm_end, night_start, night_end, pull_ups_target, hang_seconds_target, push_ups_target, invite_code, updated_at)
+           VALUES (1, 'SPBarOffice', 'weekdays', 'full', ?, ?, ?, ?, ?, ?, ?, ?, 5, 60, 10, '', ?)`,
         )
-        .run(DEFAULT_REQUIRED_EXERCISES, nowIso);
+        .run(
+          DEFAULT_REQUIRED_EXERCISES,
+          DEFAULT_CLUB_TIMEZONE,
+          DEFAULT_SESSION_WINDOWS.am.start,
+          DEFAULT_SESSION_WINDOWS.am.end,
+          DEFAULT_SESSION_WINDOWS.pm.start,
+          DEFAULT_SESSION_WINDOWS.pm.end,
+          DEFAULT_SESSION_WINDOWS.night.start,
+          DEFAULT_SESSION_WINDOWS.night.end,
+          nowIso,
+        );
     }
 
     // Seed default exercises if table is empty (inheriting any customized legacy club targets)
@@ -578,12 +848,36 @@ export class BarClubDb {
       MIN_REQUIRED_EXERCISES,
       MAX_REQUIRED_EXERCISES,
     );
+    const clubTimezone =
+      typeof row.club_timezone === 'string' && isValidTimezone(row.club_timezone)
+        ? row.club_timezone.trim()
+        : DEFAULT_CLUB_TIMEZONE;
+    const rawWindows: SessionWindows = {
+      am: {
+        start: row.am_start ?? DEFAULT_SESSION_WINDOWS.am.start,
+        end: row.am_end ?? DEFAULT_SESSION_WINDOWS.am.end,
+      },
+      pm: {
+        start: row.pm_start ?? DEFAULT_SESSION_WINDOWS.pm.start,
+        end: row.pm_end ?? DEFAULT_SESSION_WINDOWS.pm.end,
+      },
+      night: {
+        start: row.night_start ?? DEFAULT_SESSION_WINDOWS.night.start,
+        end: row.night_end ?? DEFAULT_SESSION_WINDOWS.night.end,
+      },
+    };
+    const validatedWindows = validateSessionWindows(rawWindows);
+    const sessionWindows = validatedWindows.ok
+      ? validatedWindows.windows
+      : DEFAULT_SESSION_WINDOWS;
 
     const record: ClubSettingsRecord = {
       clubName: row.club_name,
       schedule: row.schedule === 'everyday' ? 'everyday' : 'weekdays',
       streakRule,
       requiredExercisesPerSession,
+      clubTimezone,
+      sessionWindows,
       hasInviteCode: row.invite_code.trim().length > 0,
       updatedAt: row.updated_at,
     };
@@ -606,6 +900,8 @@ export class BarClubDb {
     schedule?: StreakSchedule;
     streakRule?: StreakRule;
     requiredExercisesPerSession?: number;
+    clubTimezone?: string;
+    sessionWindows?: SessionWindows;
     inviteCode?: string;
   }): ClubSettingsRecord {
     const current = this.getSettings(true);
@@ -627,6 +923,21 @@ export class BarClubDb {
             MAX_REQUIRED_EXERCISES,
           )
         : current.requiredExercisesPerSession;
+    let clubTimezone = current.clubTimezone;
+    if (patch.clubTimezone !== undefined) {
+      if (!isValidTimezone(patch.clubTimezone)) {
+        throw new Error('INVALID_CLUB_TIMEZONE');
+      }
+      clubTimezone = patch.clubTimezone.trim();
+    }
+    let sessionWindows = current.sessionWindows;
+    if (patch.sessionWindows !== undefined) {
+      const validated = validateSessionWindows(patch.sessionWindows);
+      if (!validated.ok) {
+        throw new Error(`INVALID_SESSION_WINDOWS:${validated.error}`);
+      }
+      sessionWindows = validated.windows;
+    }
     const inviteCode =
       patch.inviteCode !== undefined
         ? patch.inviteCode.trim().slice(0, 40)
@@ -636,7 +947,19 @@ export class BarClubDb {
     this.db
       .prepare(
         `UPDATE club_settings
-         SET club_name = ?, schedule = ?, streak_rule = ?, required_exercises_per_session = ?, invite_code = ?, updated_at = ?
+         SET club_name = ?,
+             schedule = ?,
+             streak_rule = ?,
+             required_exercises_per_session = ?,
+             club_timezone = ?,
+             am_start = ?,
+             am_end = ?,
+             pm_start = ?,
+             pm_end = ?,
+             night_start = ?,
+             night_end = ?,
+             invite_code = ?,
+             updated_at = ?
          WHERE id = 1`,
       )
       .run(
@@ -644,6 +967,13 @@ export class BarClubDb {
         schedule,
         streakRule,
         requiredExercisesPerSession,
+        clubTimezone,
+        sessionWindows.am.start,
+        sessionWindows.am.end,
+        sessionWindows.pm.start,
+        sessionWindows.pm.end,
+        sessionWindows.night.start,
+        sessionWindows.night.end,
         inviteCode,
         updatedAt,
       );
@@ -1209,6 +1539,58 @@ export class BarClubDb {
       }
     }
     return day;
+  }
+
+  /**
+   * Replaces a user's logged exercises for a single daily time block (am, pm, or night)
+   * without ever touching or deleting logs in the other two blocks.
+   */
+  replaceUserSlotLog(
+    user: PublicUser,
+    dateKey: string,
+    slot: SessionPeriod,
+    checks: Record<string, boolean>,
+    now: Date = new Date(),
+  ): DayLog {
+    const exercises = this.listExercises(true);
+    const byId = new Map(exercises.map((e) => [e.id, e]));
+    const existing = this.getUserDayLog(user.id, dateKey);
+    const nowIso = now.toISOString();
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db
+        .prepare('DELETE FROM exercise_logs WHERE user_id = ? AND date_key = ? AND slot = ?')
+        .run(user.id, dateKey, slot);
+
+      const insertStmt = this.db.prepare(
+        `INSERT INTO exercise_logs
+          (user_id, date_key, slot, exercise_id, completed, target_value, completed_at)
+         VALUES (?, ?, ?, ?, 1, ?, ?)`,
+      );
+
+      for (const [exId, isChecked] of Object.entries(checks)) {
+        if (!isChecked) continue;
+        const ex = byId.get(exId);
+        if (!ex) continue;
+
+        const prevEntry = existing[slot].exercises[exId];
+        const targetValue =
+          prevEntry?.completed && prevEntry.target > 0
+            ? prevEntry.target
+            : computeTargetForDate(ex, user.targets[exId], user.joinedAt, dateKey);
+        const completedAt = prevEntry?.completedAt ?? nowIso;
+
+        insertStmt.run(user.id, dateKey, slot, exId, targetValue, completedAt);
+      }
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return this.getUserDayLog(user.id, dateKey);
   }
 
   /**

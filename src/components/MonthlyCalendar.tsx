@@ -4,7 +4,6 @@ import {
   formatMonthHeading,
   formatShortDate,
   getMonthCalendarGrid,
-  isEditableDate,
 } from '../lib/dates';
 import { triggerHaptic } from '../lib/audio';
 import {
@@ -22,6 +21,7 @@ interface MonthlyCalendarProps {
   monthIndex: number;
   todayKey: string;
   selectedDate: string;
+  hasActiveWindow: boolean;
   calendarScope: 'member' | 'office';
   focusedMember: Member | null;
   onChangeMonth: (delta: number) => void;
@@ -40,6 +40,7 @@ export function MonthlyCalendar({
   monthIndex,
   todayKey,
   selectedDate,
+  hasActiveWindow,
   calendarScope,
   focusedMember,
   onChangeMonth,
@@ -296,7 +297,9 @@ export function MonthlyCalendar({
                     ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }}
               >
-                {isEditableDate(selectedDate, todayKey) ? 'Log this day ↑' : 'View this day ↑'}
+                {selectedDate === todayKey && hasActiveWindow
+                  ? 'Log now ↑'
+                  : 'View this day ↑'}
               </button>
             )}
           </div>

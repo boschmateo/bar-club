@@ -1,4 +1,5 @@
 import type { ExerciseDefinition, Member, SessionPeriod } from '../types';
+import type { DayWindowSchedule } from '../lib/dates';
 import {
   formatExerciseAmount,
   getActiveExercises,
@@ -9,6 +10,7 @@ import {
 } from '../lib/stats';
 import {
   CheckIcon,
+  ClockIcon,
   ExerciseGlyph,
   ShareIosIcon,
   SmartphoneIcon,
@@ -20,7 +22,7 @@ interface WelcomeLaunchpadProps {
   exercises: ExerciseDefinition[];
   requiredExercisesPerSession?: number;
   todayKey: string;
-  preferredPeriod: SessionPeriod;
+  daySchedule: DayWindowSchedule;
   onStartStopwatch: () => void;
   onCheckFirstSession: (period: SessionPeriod) => void;
   onDismiss: () => void;
@@ -38,11 +40,12 @@ export function WelcomeLaunchpad({
   exercises,
   requiredExercisesPerSession,
   todayKey,
-  preferredPeriod,
+  daySchedule,
   onStartStopwatch,
   onCheckFirstSession,
   onDismiss,
 }: WelcomeLaunchpadProps) {
+  const activeSlot = daySchedule.activeSlot;
   const activeExercises = getActiveExercises(exercises);
   const effectiveRequired = getEffectiveRequiredCount(
     activeExercises.length,
@@ -140,18 +143,33 @@ export function WelcomeLaunchpad({
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    className={`btn ${firstTimed ? 'btn-secondary' : 'btn-primary'} btn-sm`}
-                    onClick={() => onCheckFirstSession(preferredPeriod)}
-                  >
-                    <CheckIcon size={14} />
-                    <span>
-                      {isSubsetCatalog
-                        ? `Complete ${effectiveRequired} for ${PERIOD_TITLE[preferredPeriod]}`
-                        : `Mark ${PERIOD_TITLE[preferredPeriod]} Done`}
-                    </span>
-                  </button>
+                  {activeSlot ? (
+                    <button
+                      type="button"
+                      className={`btn ${firstTimed ? 'btn-secondary' : 'btn-primary'} btn-sm`}
+                      onClick={() => onCheckFirstSession(activeSlot)}
+                    >
+                      <CheckIcon size={14} />
+                      <span>
+                        {isSubsetCatalog
+                          ? `Complete ${effectiveRequired} for ${PERIOD_TITLE[activeSlot]}`
+                          : `Mark ${PERIOD_TITLE[activeSlot]} Done`}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled
+                    >
+                      <ClockIcon size={14} />
+                      <span>
+                        {PERIOD_TITLE[daySchedule.nextOpening.slot]} opens at{' '}
+                        {daySchedule.nextOpening.start}
+                        {daySchedule.nextOpening.tomorrow ? ' tomorrow' : ''}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
