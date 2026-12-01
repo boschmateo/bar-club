@@ -7,6 +7,7 @@ import {
   getEffectiveRequiredCount,
   getSlotStatus,
   getUserExerciseTarget,
+  getVisibleExercisesForUser,
   selectExercisesToCompleteSlot,
   sortLeaderboard,
 } from './stats';
@@ -319,6 +320,32 @@ describe('subset completion rule (min N workouts out of larger catalog)', () => 
     expect(
       selectExercisesToCompleteSlot(slotWith(['dips', 'plank', 'push_ups']), fiveExercises, 3),
     ).toEqual([]);
+  });
+
+  it('filters visible workouts per user with min-threshold backfill and prefers visible workouts on quick-complete', () => {
+    // Hide 2 of 5 -> 3 visible remain
+    const visible3 = getVisibleExercisesForUser(fiveExercises, ['dead_hang', 'push_ups'], 3);
+    expect(visible3.map((e) => e.id)).toEqual(['pull_ups', 'dips', 'plank']);
+
+    // If too many are hidden (e.g., admin archived one or raised min), auto-backfills to guarantee min 3 visible
+    const backfilled = getVisibleExercisesForUser(
+      fiveExercises,
+      ['pull_ups', 'dead_hang', 'push_ups'],
+      3,
+    );
+    expect(backfilled.map((e) => e.id)).toEqual(['pull_ups', 'dips', 'plank']);
+
+    // Master quick-complete picks ONLY from visible exercises, never silently checking hidden ones
+    expect(
+      selectExercisesToCompleteSlot(emptySlot(), fiveExercises, 3, visible3).map((e) => e.id),
+    ).toEqual(['pull_ups', 'dips', 'plank']);
+
+    // If a hidden exercise was already completed earlier in that slot (1/3), quick-complete picks 2 visible to hit 3/3
+    expect(
+      selectExercisesToCompleteSlot(slotWith(['dead_hang']), fiveExercises, 3, visible3).map(
+        (e) => e.id,
+      ),
+    ).toEqual(['pull_ups', 'dips']);
   });
 
   it('computes streaks, daily sweeps, consistency, and volume when completing any 3 of 5 workouts', () => {

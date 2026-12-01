@@ -20,6 +20,7 @@ import {
   getEffectiveRequiredCount,
   getInitials,
   getUserExerciseTarget,
+  getVisibleExercisesForUser,
 } from '../lib/stats';
 import { ExerciseIconPicker } from './ExerciseIconPicker';
 import { RemindersCard } from './RemindersCard';
@@ -28,6 +29,8 @@ import {
   ChevronUpIcon,
   DownloadIcon,
   ExerciseGlyph,
+  EyeIcon,
+  EyeOffIcon,
   PencilIcon,
   PlusIcon,
   TrashIcon,
@@ -44,6 +47,7 @@ interface AccountSettingsViewProps {
     role?: string;
     color?: string;
     baselines?: Record<string, number>;
+    hiddenExerciseIds?: string[];
     currentPassword?: string;
     newPassword?: string;
   }) => Promise<void>;
@@ -114,6 +118,10 @@ export function AccountSettingsView({
     }
     return map;
   });
+  const [hiddenExerciseIds, setHiddenExerciseIds] = useState<string[]>(
+    () => me.hiddenExerciseIds ?? [],
+  );
+  const [lineupNote, setLineupNote] = useState<string | null>(null);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [profileMsg, setProfileMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -161,8 +169,39 @@ export function AccountSettingsView({
   }, [me, state.exercises]);
 
   useEffect(() => {
+    setHiddenExerciseIds(me.hiddenExerciseIds ?? []);
+    setLineupNote(null);
+  }, [me.hiddenExerciseIds]);
+
+  useEffect(() => {
     setRequiredInput(String(configuredRequired));
   }, [configuredRequired]);
+
+  const effectiveVisibleExercises = getVisibleExercisesForUser(
+    activeExercises,
+    hiddenExerciseIds,
+    configuredRequired,
+  );
+  const effectiveVisibleIds = new Set(effectiveVisibleExercises.map((e) => e.id));
+  const effectiveHiddenIds = activeExercises
+    .filter((ex) => !effectiveVisibleIds.has(ex.id))
+    .map((ex) => ex.id);
+
+  const handleToggleAccountVisibility = (exerciseId: string) => {
+    if (effectiveVisibleIds.has(exerciseId)) {
+      if (effectiveVisibleExercises.length <= effectiveRequired) {
+        setLineupNote(
+          `Keep at least ${effectiveRequired} ${effectiveRequired === 1 ? 'workout' : 'workouts'} visible — show another workout first to swap.`,
+        );
+        return;
+      }
+      setLineupNote(null);
+      setHiddenExerciseIds([...effectiveHiddenIds, exerciseId]);
+    } else {
+      setLineupNote(null);
+      setHiddenExerciseIds(effectiveHiddenIds.filter((id) => id !== exerciseId));
+    }
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -173,11 +212,13 @@ export function AccountSettingsView({
         role: role.trim(),
         color,
         baselines,
+        hiddenExerciseIds: effectiveHiddenIds,
         ...(newPassword ? { currentPassword, newPassword } : {}),
       });
       setCurrentPassword('');
       setNewPassword('');
-      setProfileMsg({ kind: 'ok', text: 'Profile and personal targets saved.' });
+      setLineupNote(null);
+      setProfileMsg({ kind: 'ok', text: 'Profile, board visibility, and personal targets saved.' });
     } catch (err) {
       setProfileMsg({
         kind: 'err',
@@ -570,22 +611,79 @@ export function AccountSettingsView({
               </span>
               <span className="baseline-box-note">
                 {isSubsetCatalog
-                  ? `Pick any ${effectiveRequired}/${activeExercises.length} per set · auto-climbs Mondays`
+                  ? `Showing ${effectiveVisibleExercises.length}/${activeExercises.length} on board · min ${effectiveRequired}`
                   : 'Your live target auto-climbs every Monday'}
               </span>
             </div>
+
+            {isSubsetCatalog && (
+              <div className="account-lineup-section">
+                <div className="account-lineup-head">
+                  <span className="account-lineup-label">
+                    Show / Hide on My Board (min {effectiveRequired})
+                  </span>
+                  {effectiveHiddenIds.length > 0 && (
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => {
+                        setLineupNote(null);
+                        setHiddenExerciseIds([]);
+                      }}
+                    >
+                      Show all
+                    </button>
+                  )}
+                </div>
+                <div className="lineup-chip-grid is-compact" role="group" aria-label="Show or hide workouts on your board">
+                  {activeExercises.map((ex) => {
+                    const isVisible = effectiveVisibleIds.has(ex.id);
+                    const lockedAtMin =
+                      isVisible && effectiveVisibleExercises.length <= effectiveRequired;
+                    return (
+                      <button
+                        key={ex.id}
+                        type="button"
+                        className={`lineup-chip ${isVisible ? 'is-visible' : 'is-hidden'} ${lockedAtMin ? 'is-min-locked' : ''}`}
+                        aria-pressed={isVisible}
+                        onClick={() => handleToggleAccountVisibility(ex.id)}
+                      >
+                        <span className="lineup-chip-eye" aria-hidden="true">
+                          {isVisible ? <EyeIcon size={12} /> : <EyeOffIcon size={12} />}
+                        </span>
+                        <ExerciseGlyph kind={ex.icon} size={13} className="exercise-icon" />
+                        <span className="lineup-chip-name">{ex.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {(lineupNote || effectiveVisibleExercises.length <= effectiveRequired) && (
+                  <p className={`lineup-drawer-note ${lineupNote ? 'is-alert' : ''}`} role="status">
+                    {lineupNote ??
+                      `Minimum ${effectiveRequired} visible — turn on another workout first to swap.`}
+                  </p>
+                )}
+              </div>
+            )}
+
             <div className={`baseline-grid ${activeExercises.length > 6 ? 'is-many' : ''}`}>
               {activeExercises.map((ex) => {
                 const live = getUserExerciseTarget(me, ex, todayKey);
+                const isHiddenOnBoard = isSubsetCatalog && !effectiveVisibleIds.has(ex.id);
                 return (
-                  <label key={ex.id} className="field">
+                  <label
+                    key={ex.id}
+                    className={`field ${isHiddenOnBoard ? 'is-hidden-baseline' : ''}`}
+                  >
                     <span className="baseline-field-label">
                       <span className="baseline-ex-title">
                         <ExerciseGlyph kind={ex.icon} size={14} className="exercise-icon" />
                         <span>{ex.name}</span>
                       </span>
                       <span className="increment-tag">
-                        Now: {formatExerciseAmount(live.target, ex.unit)}
+                        {isHiddenOnBoard
+                          ? 'Hidden'
+                          : `Now: ${formatExerciseAmount(live.target, ex.unit)}`}
                       </span>
                     </span>
                     <div className="unit-input-wrap">

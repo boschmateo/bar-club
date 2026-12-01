@@ -5,6 +5,7 @@ import {
   getEffectiveRequiredCount,
   getInitials,
   getUserExerciseTarget,
+  getVisibleExercisesForUser,
 } from '../lib/stats';
 import {
   CheckIcon,
@@ -47,8 +48,13 @@ export function WelcomeLaunchpad({
     activeExercises.length,
     requiredExercisesPerSession,
   );
-  const isSubsetCatalog = activeExercises.length > effectiveRequired;
-  const firstTimed = activeExercises.find((ex) => ex.unit === 'seconds') ?? null;
+  const visibleExercises = getVisibleExercisesForUser(
+    activeExercises,
+    currentUser.hiddenExerciseIds,
+    requiredExercisesPerSession,
+  );
+  const isSubsetCatalog = visibleExercises.length > effectiveRequired;
+  const firstTimed = visibleExercises.find((ex) => ex.unit === 'seconds') ?? null;
   const firstTimedTarget = firstTimed
     ? getUserExerciseTarget(currentUser, firstTimed, todayKey).target
     : null;
@@ -94,11 +100,11 @@ export function WelcomeLaunchpad({
               <div className="launchpad-step-copy">
                 <span className="launchpad-step-label">
                   {isSubsetCatalog
-                    ? `Active Week 1 targets (pick any ${effectiveRequired} of ${activeExercises.length} per set)`
+                    ? `Active Week 1 targets (pick any ${effectiveRequired} of ${visibleExercises.length} per set)`
                     : 'Active Week 1 targets (per set)'}
                 </span>
                 <div className="launchpad-target-pills">
-                  {activeExercises.map((ex) => {
+                  {visibleExercises.map((ex) => {
                     const { target } = getUserExerciseTarget(currentUser, ex, todayKey);
                     return (
                       <span key={ex.id} className="launchpad-target-chip">

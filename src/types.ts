@@ -75,6 +75,7 @@ export interface Member {
   isAdmin: boolean;
   joinedAt: string; // YYYY-MM-DD
   targets: Record<string, UserExerciseTarget>;
+  hiddenExerciseIds?: string[];
 }
 
 export interface ClubSettings {

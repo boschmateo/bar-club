@@ -5,6 +5,7 @@ import {
   getEffectiveRequiredCount,
   getInitials,
   getUserExerciseTarget,
+  getVisibleExercisesForUser,
 } from '../lib/stats';
 import {
   BellIcon,
@@ -61,14 +62,19 @@ export function Header({
     activeExercises.length,
     requiredExercisesPerSession,
   );
-  const isSubsetCatalog = activeExercises.length > effectiveRequired;
-  const fullFormulaSummary = activeExercises
+  const visibleExercises = getVisibleExercisesForUser(
+    activeExercises,
+    currentUser?.hiddenExerciseIds,
+    requiredExercisesPerSession,
+  );
+  const isSubsetVisible = visibleExercises.length > effectiveRequired;
+  const fullFormulaSummary = visibleExercises
     .map((ex) => {
       const { target } = getUserExerciseTarget(currentUser, ex, todayKey);
       return `${formatExerciseAmount(target, ex.unit)} ${ex.name}`;
     })
     .join(' · ');
-  const compactFormulaSummary = activeExercises
+  const compactFormulaSummary = visibleExercises
     .slice(0, 4)
     .map((ex) => {
       const { target } = getUserExerciseTarget(currentUser, ex, todayKey);
@@ -106,9 +112,9 @@ export function Header({
               <span className="brand-copy">
                 <span className="brand-name">{clubName}</span>
                 <span className="brand-formula" title={fullFormulaSummary || undefined}>
-                  {isSubsetCatalog
-                    ? `Pick ${effectiveRequired} of ${activeExercises.length} workouts · 3×/day`
-                    : `${compactFormulaSummary}${activeExercises.length > 4 ? ` +${activeExercises.length - 4}` : ''} · 3×/day`}
+                  {isSubsetVisible
+                    ? `Pick ${effectiveRequired} of ${visibleExercises.length} workouts · 3×/day`
+                    : `${compactFormulaSummary}${visibleExercises.length > 4 ? ` +${visibleExercises.length - 4}` : ''} · 3×/day`}
                 </span>
               </span>
             </button>

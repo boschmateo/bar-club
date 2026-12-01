@@ -94,6 +94,7 @@ export interface PublicUser {
   isAdmin: boolean;
   joinedAt: string;
   targets: Record<string, UserExerciseTarget>;
+  hiddenExerciseIds: string[];
 }
 
 export interface InternalUser extends PublicUser {
@@ -154,6 +155,7 @@ interface UserRow {
   password_hash: string;
   is_admin: number;
   joined_at: string;
+  hidden_exercise_ids?: string;
 }
 
 interface UserTargetRow {
@@ -304,6 +306,7 @@ export class BarClubDb {
         password_hash TEXT NOT NULL,
         is_admin INTEGER NOT NULL DEFAULT 0,
         joined_at TEXT NOT NULL,
+        hidden_exercise_ids TEXT NOT NULL DEFAULT '[]',
         created_at TEXT NOT NULL
       );
 
@@ -396,6 +399,15 @@ export class BarClubDb {
     if (!settingsCols.some((c) => c.name === 'required_exercises_per_session')) {
       this.db.exec(
         `ALTER TABLE club_settings ADD COLUMN required_exercises_per_session INTEGER NOT NULL DEFAULT ${DEFAULT_REQUIRED_EXERCISES};`,
+      );
+    }
+
+    const userCols = this.db
+      .prepare('PRAGMA table_info(users)')
+      .all() as unknown as Array<{ name: string }>;
+    if (!userCols.some((c) => c.name === 'hidden_exercise_ids')) {
+      this.db.exec(
+        "ALTER TABLE users ADD COLUMN hidden_exercise_ids TEXT NOT NULL DEFAULT '[]';",
       );
     }
 
@@ -787,7 +799,7 @@ export class BarClubDb {
   listPublicUsers(): PublicUser[] {
     const rows = this.db
       .prepare(
-        `SELECT id, username, display_name, role, color, is_admin, joined_at
+        `SELECT id, username, display_name, role, color, is_admin, joined_at, hidden_exercise_ids
          FROM users
          ORDER BY created_at ASC`,
       )
@@ -803,7 +815,28 @@ export class BarClubDb {
       isAdmin: row.is_admin === 1,
       joinedAt: row.joined_at,
       targets: targetMap.get(row.id) ?? {},
+      hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
     }));
+  }
+
+  private sanitizeAndValidateHiddenExercises(rawIds: readonly string[]): string[] {
+    const allExercises = this.listExercises(true);
+    const activeExercises = allExercises.filter((ex) => ex.active);
+    const knownIds = new Set(allExercises.map((ex) => ex.id));
+    const uniqueClean = Array.from(
+      new Set(rawIds.filter((id): id is string => typeof id === 'string' && knownIds.has(id))),
+    );
+    const hiddenSet = new Set(uniqueClean);
+    const settings = this.getSettings(false);
+    const minVisible = Math.min(
+      Math.max(MIN_REQUIRED_EXERCISES, settings.requiredExercisesPerSession),
+      activeExercises.length,
+    );
+    const visibleActiveCount = activeExercises.filter((ex) => !hiddenSet.has(ex.id)).length;
+    if (visibleActiveCount < minVisible) {
+      throw new Error(`MIN_VISIBLE_EXERCISES:${minVisible}`);
+    }
+    return uniqueClean;
   }
 
   getUserByUsername(username: string): InternalUser | null {
@@ -830,11 +863,15 @@ export class BarClubDb {
     joinedAt?: string;
     forceAdmin?: boolean;
     baselines?: Record<string, number>;
+    hiddenExerciseIds?: string[];
   }): PublicUser {
     const nowIso = new Date().toISOString();
     const joinedAt = input.joinedAt ?? getLocalTodayKey();
     const id = input.id ?? `u_${crypto.randomBytes(6).toString('hex')}`;
     const activeExercises = this.listExercises(false);
+    const hiddenExerciseIds = input.hiddenExerciseIds
+      ? this.sanitizeAndValidateHiddenExercises(input.hiddenExerciseIds)
+      : [];
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -844,8 +881,8 @@ export class BarClubDb {
       this.db
         .prepare(
           `INSERT INTO users
-            (id, username, display_name, role, color, password_hash, is_admin, joined_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (id, username, display_name, role, color, password_hash, is_admin, joined_at, hidden_exercise_ids, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -856,6 +893,7 @@ export class BarClubDb {
           input.passwordHash,
           isAdmin,
           joinedAt,
+          JSON.stringify(hiddenExerciseIds),
           nowIso,
         );
 
@@ -885,6 +923,7 @@ export class BarClubDb {
         isAdmin: isAdmin === 1,
         joinedAt,
         targets,
+        hiddenExerciseIds,
       };
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -900,6 +939,7 @@ export class BarClubDb {
       color?: string;
       passwordHash?: string;
       baselines?: Record<string, number>;
+      hiddenExerciseIds?: string[];
     },
   ): PublicUser | null {
     const existing = this.getUserById(userId);
@@ -909,16 +949,27 @@ export class BarClubDb {
     const role = (patch.role ?? existing.role).trim().slice(0, 28) || 'Office';
     const color = patch.color ?? existing.color;
     const passwordHash = patch.passwordHash ?? existing.passwordHash;
+    const hiddenExerciseIds =
+      patch.hiddenExerciseIds !== undefined
+        ? this.sanitizeAndValidateHiddenExercises(patch.hiddenExerciseIds)
+        : existing.hiddenExerciseIds;
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db
         .prepare(
           `UPDATE users
-           SET display_name = ?, role = ?, color = ?, password_hash = ?
+           SET display_name = ?, role = ?, color = ?, password_hash = ?, hidden_exercise_ids = ?
            WHERE id = ?`,
         )
-        .run(displayName, role, color, passwordHash, userId);
+        .run(
+          displayName,
+          role,
+          color,
+          passwordHash,
+          JSON.stringify(hiddenExerciseIds),
+          userId,
+        );
 
       if (patch.baselines) {
         const exercises = this.listExercises(true);
@@ -950,6 +1001,7 @@ export class BarClubDb {
       isAdmin: existing.isAdmin,
       joinedAt: existing.joinedAt,
       targets: this.getUserTargets(userId),
+      hiddenExerciseIds,
     };
   }
 
@@ -984,7 +1036,7 @@ export class BarClubDb {
     const nowIso = new Date().toISOString();
     const row = this.db
       .prepare(
-        `SELECT u.id, u.username, u.display_name, u.role, u.color, u.is_admin, u.joined_at, s.expires_at
+        `SELECT u.id, u.username, u.display_name, u.role, u.color, u.is_admin, u.joined_at, u.hidden_exercise_ids, s.expires_at
          FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ?`,
@@ -1015,6 +1067,7 @@ export class BarClubDb {
       isAdmin: row.is_admin === 1,
       joinedAt: row.joined_at,
       targets: this.getUserTargets(row.id),
+      hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
     };
   }
 
@@ -1252,7 +1305,7 @@ export class BarClubDb {
   listUsersWithPushSubscriptions(): PublicUser[] {
     const rows = this.db
       .prepare(
-        `SELECT DISTINCT u.id, u.username, u.display_name, u.role, u.color, u.is_admin, u.joined_at
+        `SELECT DISTINCT u.id, u.username, u.display_name, u.role, u.color, u.is_admin, u.joined_at, u.hidden_exercise_ids
          FROM users u
          JOIN push_subscriptions ps ON ps.user_id = u.id`,
       )
@@ -1268,6 +1321,7 @@ export class BarClubDb {
       isAdmin: row.is_admin === 1,
       joinedAt: row.joined_at,
       targets: targetMap.get(row.id) ?? {},
+      hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
     }));
   }
 
@@ -1400,6 +1454,7 @@ export class BarClubDb {
       isAdmin: row.is_admin === 1,
       joinedAt: row.joined_at,
       targets: this.getUserTargets(row.id),
+      hiddenExerciseIds: parseHiddenExerciseIds(row.hidden_exercise_ids),
     };
   }
 
@@ -1428,6 +1483,19 @@ function mapExerciseRow(row: ExerciseRow): ExerciseDefinition {
     sortOrder: row.sort_order,
     active: row.active === 1,
   };
+}
+
+function parseHiddenExerciseIds(raw: string | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(
+      new Set(parsed.filter((item): item is string => typeof item === 'string' && item.length > 0)),
+    );
+  } catch {
+    return [];
+  }
 }
 
 function clampInt(value: number, min: number, max: number): number {

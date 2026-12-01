@@ -34,6 +34,7 @@ import {
   getDayLog,
   getSlotStatus,
   getUserExerciseTarget,
+  getVisibleExercisesForUser,
   isSessionComplete,
   selectExercisesToCompleteSlot,
   sortLeaderboard,
@@ -402,6 +403,11 @@ export function App() {
       const requiredPerSession =
         state.settings.requiredExercisesPerSession ?? DEFAULT_REQUIRED_EXERCISES;
       const me = state.currentUser;
+      const visibleExercises = getVisibleExercisesForUser(
+        activeExercises,
+        me.hiddenExerciseIds,
+        requiredPerSession,
+      );
 
       let markedDone = false;
       let sweptDay = false;
@@ -429,6 +435,7 @@ export function App() {
           currentDay[period],
           activeExercises,
           requiredPerSession,
+          visibleExercises,
         );
         markedDone = toCheck.length > 0;
         const nowIso = new Date().toISOString();
@@ -643,6 +650,7 @@ export function App() {
       role?: string;
       color?: string;
       baselines?: Record<string, number>;
+      hiddenExerciseIds?: string[];
       currentPassword?: string;
       newPassword?: string;
     }) => {
@@ -651,6 +659,38 @@ export function App() {
       setSyncStatus('saved');
     },
     [],
+  );
+
+  const handleUpdateHiddenExercises = useCallback(
+    (hiddenExerciseIds: string[]) => {
+      if (!state?.currentUser) return;
+      const myId = state.currentUser.id;
+      setState((prev) => {
+        if (!prev?.currentUser) return prev;
+        return {
+          ...prev,
+          currentUser: { ...prev.currentUser, hiddenExerciseIds },
+          members: prev.members.map((m) =>
+            m.id === myId ? { ...m, hiddenExerciseIds } : m,
+          ),
+        };
+      });
+      setSyncStatus('saving');
+      void updateProfile({ hiddenExerciseIds })
+        .then((board) => {
+          setState(board);
+          setSyncStatus('saved');
+        })
+        .catch((err) => {
+          setSyncStatus('error');
+          showToast(
+            err instanceof Error ? err.message : 'Could not update visible workouts',
+            'error',
+          );
+          void hydrate();
+        });
+    },
+    [state, hydrate, showToast],
   );
 
   const handleUpdateSettings = useCallback(
@@ -864,6 +904,7 @@ export function App() {
                   onToggleExercise={handleToggleExercise}
                   onToggleWholeSession={(period) => handleToggleWholeSession(selectedDate, period)}
                   onLogTimedExercise={handleLogTimedExercise}
+                  onUpdateHiddenExercises={handleUpdateHiddenExercises}
                   onOpenAuth={handleOpenAuth}
                 />
 

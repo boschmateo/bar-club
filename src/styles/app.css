@@ -1954,6 +1954,200 @@ h3 {
   border: 1px solid var(--am-border);
 }
 
+.lineup-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.lineup-toggle-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.lineup-toggle-btn.is-open,
+.lineup-toggle-btn.has-hidden {
+  background: var(--am-soft);
+  border-color: var(--am-border);
+  color: var(--am-ink);
+}
+
+.lineup-drawer {
+  padding: 13px 20px 14px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: slotEnter 160ms var(--ease-out);
+}
+
+.lineup-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lineup-drawer-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.84rem;
+  color: var(--ink-primary);
+}
+
+.lineup-drawer-meta {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.lineup-drawer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lineup-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.lineup-chip-grid.is-compact {
+  gap: 6px;
+}
+
+.lineup-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-tap) var(--ease-out);
+}
+
+.lineup-chip:active {
+  transform: scale(0.97);
+}
+
+.lineup-chip.is-visible {
+  background: var(--bg-surface);
+  border-color: var(--am-solid);
+  color: var(--ink-primary);
+  box-shadow: inset 0 0 0 1px rgba(29, 92, 224, 0.12);
+}
+
+.lineup-chip.is-visible .lineup-chip-eye {
+  color: var(--am-solid);
+}
+
+.lineup-chip.is-hidden {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--border-strong);
+  color: var(--ink-muted);
+  opacity: 0.78;
+}
+
+.lineup-chip.is-hidden:hover {
+  opacity: 1;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+}
+
+.lineup-chip.is-min-locked {
+  cursor: not-allowed;
+}
+
+.lineup-chip-eye {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.lineup-chip-name {
+  white-space: nowrap;
+}
+
+.lineup-chip-target {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lineup-drawer-note {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.lineup-drawer-note.is-alert {
+  color: var(--pm-ink);
+  font-weight: 600;
+}
+
+.account-lineup-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.account-lineup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.account-lineup-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.field.is-hidden-baseline {
+  opacity: 0.62;
+}
+
+.field.is-hidden-baseline .increment-tag {
+  background: var(--bg-surface);
+  color: var(--ink-muted);
+  border: 1px solid var(--border-hairline);
+}
+
+.exercise-row.is-hidden-logged {
+  border-style: dashed;
+}
+
 .progression-hint {
   color: var(--ink-muted);
 }
@@ -5058,6 +5252,15 @@ h3 {
     min-height: 52px;
     padding: 11px 12px;
     gap: 11px;
+  }
+
+  .lineup-drawer {
+    padding: 12px 14px 13px;
+  }
+
+  .lineup-chip {
+    min-height: 36px;
+    padding: 6px 10px;
   }
 
   .exercise-check {

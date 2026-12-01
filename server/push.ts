@@ -99,6 +99,21 @@ const SLOT_TITLES: Record<SessionPeriod, string> = {
   night: 'Night Set',
 };
 
+function getVisibleExercisesForPush(
+  activeExercises: ExerciseDefinition[],
+  hiddenExerciseIds: readonly string[],
+  requiredCount: number,
+): ExerciseDefinition[] {
+  if (hiddenExerciseIds.length === 0) return activeExercises;
+  const hiddenSet = new Set(hiddenExerciseIds);
+  const visible = activeExercises.filter((ex) => !hiddenSet.has(ex.id));
+  if (visible.length >= requiredCount) return visible;
+  const missing = requiredCount - visible.length;
+  const backfill = activeExercises.filter((ex) => hiddenSet.has(ex.id)).slice(0, missing);
+  const ids = new Set([...visible.map((e) => e.id), ...backfill.map((e) => e.id)]);
+  return activeExercises.filter((ex) => ids.has(ex.id));
+}
+
 function formatTargetsLine(
   user: PublicUser,
   activeExercises: ExerciseDefinition[],
@@ -212,10 +227,15 @@ export class PushService {
       Math.max(1, settings.requiredExercisesPerSession),
       activeExercises.length,
     );
-    const targetSummary = formatTargetsLine(user, activeExercises, todayKey);
+    const visibleExercises = getVisibleExercisesForPush(
+      activeExercises,
+      user.hiddenExerciseIds,
+      requiredCount,
+    );
+    const targetSummary = formatTargetsLine(user, visibleExercises, todayKey);
     const body =
-      activeExercises.length > requiredCount
-        ? `Lock-screen nudges are working! Pick any ${requiredCount} of ${activeExercises.length} per set: ${targetSummary}`
+      visibleExercises.length > requiredCount
+        ? `Lock-screen nudges are working! Pick any ${requiredCount} of ${visibleExercises.length} per set: ${targetSummary}`
         : `Lock-screen nudges are working! Your targets: ${targetSummary}`;
 
     return this.sendToUser(user.id, {
@@ -270,13 +290,18 @@ export class PushService {
         if (completedCount >= requiredCount) continue;
 
         const remaining = requiredCount - completedCount;
-        const targetsLine = formatTargetsLine(user, activeExercises, clock.dateKey);
+        const visibleExercises = getVisibleExercisesForPush(
+          activeExercises,
+          user.hiddenExerciseIds,
+          requiredCount,
+        );
+        const targetsLine = formatTargetsLine(user, visibleExercises, clock.dateKey);
         let body: string;
-        if (activeExercises.length > requiredCount) {
+        if (visibleExercises.length > requiredCount) {
           body =
             completedCount > 0
               ? `${remaining} more workout${remaining === 1 ? '' : 's'} to finish (${completedCount}/${requiredCount} done) · ${targetsLine}`
-              : `Pick any ${requiredCount} of ${activeExercises.length}: ${targetsLine}`;
+              : `Pick any ${requiredCount} of ${visibleExercises.length}: ${targetsLine}`;
         } else {
           body =
             slot === 'night'

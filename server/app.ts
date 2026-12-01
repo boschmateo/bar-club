@@ -121,6 +121,18 @@ function parseFiniteNumber(raw: unknown): number | null {
   return null;
 }
 
+function parseHiddenExerciseIdsBody(raw: unknown): string[] | null | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) return null;
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string' && item.trim()) {
+      out.push(item.trim());
+    }
+  }
+  return Array.from(new Set(out));
+}
+
 function parseBaselinesRecord(raw: unknown): Record<string, number> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const out: Record<string, number> = {};
@@ -229,6 +241,11 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         const color = ALLOWED_COLORS.has(requestedColor) ? requestedColor : '#1D5CE0';
         const suppliedInviteCode = String(body.inviteCode ?? '').trim();
         const baselines = parseBaselinesRecord(body.baselines);
+        const hiddenExerciseIds = parseHiddenExerciseIdsBody(body.hiddenExerciseIds);
+        if (hiddenExerciseIds === null) {
+          sendJson(res, 400, { error: 'hiddenExerciseIds must be an array of exercise IDs.' });
+          return;
+        }
 
         const userErr = validateUsername(username);
         if (userErr) {
@@ -257,14 +274,27 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           return;
         }
 
-        const created = db.createUser({
-          username,
-          displayName,
-          role,
-          color,
-          passwordHash: hashPassword(password),
-          baselines,
-        });
+        let created: PublicUser;
+        try {
+          created = db.createUser({
+            username,
+            displayName,
+            role,
+            color,
+            passwordHash: hashPassword(password),
+            baselines,
+            hiddenExerciseIds,
+          });
+        } catch (err) {
+          if (err instanceof Error && err.message.startsWith('MIN_VISIBLE_EXERCISES:')) {
+            const minCount = Number(err.message.split(':')[1]) || 3;
+            sendJson(res, 400, {
+              error: `Keep at least ${minCount} active ${minCount === 1 ? 'workout' : 'workouts'} visible.`,
+            });
+            return;
+          }
+          throw err;
+        }
 
         const session = generateSessionToken();
         db.createSession(created.id, session.tokenHash);
@@ -305,6 +335,7 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           isAdmin: user.isAdmin,
           joinedAt: user.joinedAt,
           targets: user.targets,
+          hiddenExerciseIds: user.hiddenExerciseIds,
         };
 
         sendJson(res, 200, buildBoardPayload(db, publicUser), {
@@ -335,6 +366,11 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
         const color =
           typeof body.color === 'string' && ALLOWED_COLORS.has(body.color) ? body.color : undefined;
         const baselines = parseBaselinesRecord(body.baselines);
+        const hiddenExerciseIds = parseHiddenExerciseIdsBody(body.hiddenExerciseIds);
+        if (hiddenExerciseIds === null) {
+          sendJson(res, 400, { error: 'hiddenExerciseIds must be an array of exercise IDs.' });
+          return;
+        }
 
         let nextPasswordHash: string | undefined;
         if (typeof body.newPassword === 'string' && body.newPassword.length > 0) {
@@ -352,14 +388,26 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           nextPasswordHash = hashPassword(body.newPassword);
         }
 
-        const updated = db.updateUserProfile(currentUser.id, {
-          displayName,
-          role,
-          color,
-          passwordHash: nextPasswordHash,
-          baselines,
-        });
-        sendJson(res, 200, buildBoardPayload(db, updated));
+        try {
+          const updated = db.updateUserProfile(currentUser.id, {
+            displayName,
+            role,
+            color,
+            passwordHash: nextPasswordHash,
+            baselines,
+            hiddenExerciseIds,
+          });
+          sendJson(res, 200, buildBoardPayload(db, updated));
+        } catch (err) {
+          if (err instanceof Error && err.message.startsWith('MIN_VISIBLE_EXERCISES:')) {
+            const minCount = Number(err.message.split(':')[1]) || 3;
+            sendJson(res, 400, {
+              error: `Keep at least ${minCount} active ${minCount === 1 ? 'workout' : 'workouts'} visible.`,
+            });
+            return;
+          }
+          throw err;
+        }
         return;
       }
 

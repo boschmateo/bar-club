@@ -133,22 +133,66 @@ export function getSlotStatus(
 }
 
 /**
+ * Resolves the active exercises shown on a user's personal board after applying
+ * their hidden preferences. Guarantees at least effectiveRequired active
+ * workouts stay visible even if the admin archives a workout or raises the
+ * club's minimum requirement.
+ */
+export function getVisibleExercisesForUser(
+  activeExercises: ExerciseDefinition[],
+  hiddenExerciseIds: readonly string[] | undefined,
+  requiredExercisesPerSession = DEFAULT_REQUIRED_EXERCISES,
+): ExerciseDefinition[] {
+  if (activeExercises.length === 0) return [];
+  const hiddenSet = new Set(hiddenExerciseIds ?? []);
+  if (hiddenSet.size === 0) return activeExercises;
+
+  const effectiveRequired = getEffectiveRequiredCount(
+    activeExercises.length,
+    requiredExercisesPerSession,
+  );
+  const visible = activeExercises.filter((ex) => !hiddenSet.has(ex.id));
+
+  if (visible.length < effectiveRequired) {
+    const missing = effectiveRequired - visible.length;
+    const backfill = activeExercises.filter((ex) => hiddenSet.has(ex.id)).slice(0, missing);
+    const ids = new Set([...visible.map((e) => e.id), ...backfill.map((e) => e.id)]);
+    return activeExercises.filter((ex) => ids.has(ex.id));
+  }
+
+  return visible;
+}
+
+/**
  * Picks the exact unchecked exercises to mark completed when a user taps the
  * slot's quick-complete button. When activeExercises.length > requiredCount,
- * this checks only enough top active exercises to meet requiredCount rather than
- * silently marking every exercise in a large catalog.
+ * this checks only enough top active (visible) exercises to meet requiredCount
+ * rather than silently marking every exercise in a large catalog.
  */
 export function selectExercisesToCompleteSlot(
   session: SessionLog | undefined,
   activeExercises: ExerciseDefinition[],
   requiredExercisesPerSession = DEFAULT_REQUIRED_EXERCISES,
+  preferredVisibleExercises?: ExerciseDefinition[],
 ): ExerciseDefinition[] {
   const status = getSlotStatus(session, activeExercises, requiredExercisesPerSession);
   if (status.done) return [];
   const needed = Math.max(0, status.requiredCount - status.completedCount);
   if (needed === 0) return [];
-  const unchecked = activeExercises.filter((ex) => !session?.exercises[ex.id]?.completed);
-  return unchecked.slice(0, needed);
+
+  const pool =
+    preferredVisibleExercises && preferredVisibleExercises.length > 0
+      ? preferredVisibleExercises
+      : activeExercises;
+  const uncheckedPreferred = pool.filter((ex) => !session?.exercises[ex.id]?.completed);
+  if (uncheckedPreferred.length >= needed) {
+    return uncheckedPreferred.slice(0, needed);
+  }
+  const pickedIds = new Set(uncheckedPreferred.map((ex) => ex.id));
+  const fallback = activeExercises.filter(
+    (ex) => !pickedIds.has(ex.id) && !session?.exercises[ex.id]?.completed,
+  );
+  return [...uncheckedPreferred, ...fallback].slice(0, needed);
 }
 
 export function isSessionComplete(

@@ -551,11 +551,95 @@ describe('Bar Club v3 SQLite + Custom Baselines + Weekly Progression + 3 Slots',
       // Second open is idempotent and preserves customized value (4)
       const migrated2 = new BarClubDb(tmpFile);
       expect(migrated2.getSettings().requiredExercisesPerSession).toBe(4);
+      expect(migrated2.listPublicUsers()[0].hiddenExerciseIds).toEqual([]);
       migrated2.close();
     } finally {
       for (const f of [tmpFile, `${tmpFile}-wal`, `${tmpFile}-shm`]) {
         if (fs.existsSync(f)) fs.unlinkSync(f);
       }
     }
+  });
+
+  it('allows users to hide/show workouts via profile while enforcing the minimum visible threshold', async () => {
+    const srv = await startTestServer();
+    cleanup = srv.close;
+
+    const regAdmin = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'roger',
+        password: 'secret-password',
+        name: 'Roger',
+      }),
+    });
+    expect(regAdmin.status).toBe(201);
+    const adminCookie = extractCookie(regAdmin);
+
+    // Add 2 more workouts -> 5 active total, min 3 required
+    await fetch(`${srv.baseUrl}/api/exercises`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ name: 'Dips', unit: 'reps', defaultBaseline: 8, weeklyIncrement: 1, icon: 'dip' }),
+    });
+    await fetch(`${srv.baseUrl}/api/exercises`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ name: 'Plank', unit: 'seconds', defaultBaseline: 45, weeklyIncrement: 5, icon: 'plank' }),
+    });
+
+    // Hiding 2 of 5 (leaving 3 visible) succeeds and persists
+    const hideTwo = await fetch(`${srv.baseUrl}/api/auth/profile`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ hiddenExerciseIds: ['dead_hang', 'push_ups'] }),
+    });
+    expect(hideTwo.status).toBe(200);
+    const afterHideTwo = (await hideTwo.json()) as {
+      currentUser: { hiddenExerciseIds: string[] };
+    };
+    expect(afterHideTwo.currentUser.hiddenExerciseIds).toEqual(['dead_hang', 'push_ups']);
+
+    // Hiding 3 of 5 (leaving only 2 visible < min 3) is rejected with 400
+    const hideThree = await fetch(`${srv.baseUrl}/api/auth/profile`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ hiddenExerciseIds: ['dead_hang', 'push_ups', 'dips'] }),
+    });
+    expect(hideThree.status).toBe(400);
+    const errBody = (await hideThree.json()) as { error: string };
+    expect(errBody.error).toContain('at least 3');
+
+    // Lowering club min to 2 allows hiding 3 of 5 (leaving 2 visible), still blocks hiding 4
+    await fetch(`${srv.baseUrl}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ requiredExercisesPerSession: 2 }),
+    });
+    const hideThreeNow = await fetch(`${srv.baseUrl}/api/auth/profile`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ hiddenExerciseIds: ['dead_hang', 'push_ups', 'dips'] }),
+    });
+    expect(hideThreeNow.status).toBe(200);
+
+    const hideFour = await fetch(`${srv.baseUrl}/api/auth/profile`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ hiddenExerciseIds: ['dead_hang', 'push_ups', 'dips', 'plank'] }),
+    });
+    expect(hideFour.status).toBe(400);
+
+    // Clearing hiddenExerciseIds restores full lineup
+    const showAll = await fetch(`${srv.baseUrl}/api/auth/profile`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ hiddenExerciseIds: [] }),
+    });
+    expect(showAll.status).toBe(200);
+    expect(
+      ((await showAll.json()) as { currentUser: { hiddenExerciseIds: string[] } }).currentUser
+        .hiddenExerciseIds,
+    ).toEqual([]);
   });
 });
