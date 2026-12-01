@@ -6,7 +6,6 @@ import {
   PHYSICAL_BADGE_MM,
   PHYSICAL_BASE_HEIGHT_MM,
   PHYSICAL_EMBLEM_HEIGHT_MM,
-  STAND_TILT_DEG,
   buildInteractiveBadgeSceneObject,
   downloadBadgeStl,
   downloadStandStl,
@@ -32,7 +31,6 @@ export default function BadgeStage3D({
 }: BadgeStage3DProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [stlPreview, setStlPreview] = useState(initialStlPreview);
-  const [showStand, setShowStand] = useState(Boolean(initialStlPreview || badge.isPhysical));
   const [autoFloat, setAutoFloat] = useState(true);
   const [flipped, setFlipped] = useState(false);
   const [showingBack, setShowingBack] = useState(false);
@@ -40,8 +38,8 @@ export default function BadgeStage3D({
   const [tiltEnabled, setTiltEnabled] = useState(false);
 
   const stateRef = useRef({
-    rotX: 0.2,
-    rotY: -0.46,
+    rotX: 0.16,
+    rotY: -0.44,
     targetFlipY: 0,
     currentFlipY: 0,
     velX: 0,
@@ -66,14 +64,13 @@ export default function BadgeStage3D({
   // Reset orientation cleanly when inspecting a different badge
   useEffect(() => {
     setFlipped(false);
-    setShowStand(Boolean(initialStlPreview || badge.isPhysical));
-    stateRef.current.rotX = 0.2;
-    stateRef.current.rotY = -0.46;
+    stateRef.current.rotX = 0.16;
+    stateRef.current.rotY = -0.44;
     stateRef.current.targetFlipY = 0;
     stateRef.current.currentFlipY = 0;
     stateRef.current.velX = 0;
     stateRef.current.velY = 0;
-  }, [badge.id, badge.isPhysical, initialStlPreview]);
+  }, [badge.id]);
 
   // Optional iOS/mobile gyroscope light tilt (strictly user-initiated)
   const handleToggleTilt = useCallback(async () => {
@@ -113,8 +110,8 @@ export default function BadgeStage3D({
     ? `${award.userId}:${award.badgeId}:${award.editionNumber}:${award.dedication}`
     : 'locked';
   const badgeVisualKey = `${badge.id}:${badge.shape}:${badge.material}:${badge.icon}:${badge.isPhysical ? 1 : 0}:${badge.name}`;
-  const sceneInputsRef = useRef({ badge, award, ownerName, stlPreview, showStand });
-  sceneInputsRef.current = { badge, award, ownerName, stlPreview, showStand };
+  const sceneInputsRef = useRef({ badge, award, ownerName, stlPreview });
+  sceneInputsRef.current = { badge, award, ownerName, stlPreview };
 
   useEffect(() => {
     const container = hostRef.current;
@@ -124,7 +121,6 @@ export default function BadgeStage3D({
       award: curAward,
       ownerName: curOwnerName,
       stlPreview: curStlPreview,
-      showStand: curShowStand,
     } = sceneInputsRef.current;
 
     const prefersReduced =
@@ -162,13 +158,8 @@ export default function BadgeStage3D({
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 100);
-    if (curShowStand) {
-      camera.position.set(0, 0.28, 5.55);
-      camera.lookAt(0, -0.06, 0);
-    } else {
-      camera.position.set(0, 0.08, 5.1);
-      camera.lookAt(0, 0, 0);
-    }
+    camera.position.set(0, 0.08, 5.1);
+    camera.lookAt(0, 0, 0);
 
     // Procedural studio PMREM reflections (zero external HDRI fetches)
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -191,7 +182,7 @@ export default function BadgeStage3D({
       award: curAward,
       ownerName: curOwnerName,
       stlPreview: curStlPreview,
-      showStand: curShowStand,
+      showStand: false,
     });
     scene.add(badgeObj);
 
@@ -231,11 +222,11 @@ export default function BadgeStage3D({
         if (s.autoFloat) s.phase += dt * 1.25;
       }
 
-      const floatX = s.autoFloat && !s.dragging ? Math.sin(s.phase * 0.9) * 0.06 : 0;
+      const floatX = s.autoFloat && !s.dragging ? Math.sin(s.phase * 0.9) * 0.08 : 0;
       const floatY = s.autoFloat && !s.dragging ? Math.cos(s.phase * 0.65) * 0.16 : 0;
       badgeObj.rotation.x = Math.max(-0.95, Math.min(0.95, s.rotX + floatX + s.tiltX));
       badgeObj.rotation.y = s.rotY + s.currentFlipY + floatY + s.tiltY;
-      badgeObj.position.y = s.autoFloat && !curShowStand ? Math.sin(s.phase * 1.1) * 0.035 : 0;
+      badgeObj.position.y = s.autoFloat ? Math.sin(s.phase * 1.1) * 0.035 : 0;
 
       const normY = ((badgeObj.rotation.y % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
       const isBack = normY > Math.PI / 2 && normY < (Math.PI * 3) / 2;
@@ -260,7 +251,7 @@ export default function BadgeStage3D({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [badgeVisualKey, awardKey, ownerName, stlPreview, showStand]);
+  }, [badgeVisualKey, awardKey, ownerName, stlPreview]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button')) return;
@@ -308,7 +299,6 @@ export default function BadgeStage3D({
           <span className="badge-hud-tag">
             {showingBack ? 'BACK · ENGRAVED' : 'FRONT'} ·{' '}
             {stlPreview ? 'PLA PRINT' : award ? '3D PBR' : 'LOCKED'}
-            {showStand ? ' · STAND' : ''}
           </span>
           {badge.isPhysical && (
             <span className="badge-hud-tag is-physical">
@@ -332,11 +322,9 @@ export default function BadgeStage3D({
           <div ref={hostRef} className="badge-canvas-host" />
         )}
 
-        {(stlPreview || showStand) && (
+        {stlPreview && (
           <div className="badge-stl-spec-pill">
-            {stlPreview
-              ? `${PHYSICAL_BADGE_MM}mm × ${PHYSICAL_EMBLEM_HEIGHT_MM}mm · Z-swap ${PHYSICAL_BASE_HEIGHT_MM}mm · ${STAND_TILT_DEG}° desk stand`
-              : `${STAND_TILT_DEG}° universal slide-in desk stand · 34mm trophy`}
+            {PHYSICAL_BADGE_MM}mm × {PHYSICAL_EMBLEM_HEIGHT_MM}mm · Z-swap {PHYSICAL_BASE_HEIGHT_MM}mm · no supports
           </div>
         )}
 
@@ -352,22 +340,8 @@ export default function BadgeStage3D({
 
           <button
             type="button"
-            className={`badge-ctrl-btn ${showStand ? 'is-active' : ''}`}
-            onClick={() => setShowStand((v) => !v)}
-          >
-            <span>Desk Stand</span>
-          </button>
-
-          <button
-            type="button"
             className={`badge-ctrl-btn ${stlPreview ? 'is-stl-active' : ''}`}
-            onClick={() => {
-              setStlPreview((v) => {
-                const next = !v;
-                if (next) setShowStand(true);
-                return next;
-              });
-            }}
+            onClick={() => setStlPreview((v) => !v)}
           >
             <span>PLA Print View</span>
           </button>
