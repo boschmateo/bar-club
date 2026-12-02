@@ -3,13 +3,16 @@
   --bg-page: #f6f5f0;
   --bg-surface: #ffffff;
   --bg-subtle: #efede7;
+  --bg-muted-surface: #faf9f5;
   --bg-weekend: #f2f0ea;
   --bg-hover: #f7f6f1;
+  --bg-active-row: #f5f8ff;
 
   --border-hairline: #dddad2;
   --border-strong: #c4c0b5;
 
   --ink-primary: #18191b;
+  --ink-primary-hover: #2c2e33;
   --ink-secondary: #4e525c;
   --ink-muted: #656a75;
 
@@ -38,13 +41,40 @@
   --emerald-border: #addbc6;
   --emerald-ink: #0f6242;
 
+  /* Semantic warning & danger surfaces */
+  --warn-solid: #d97706;
+  --warn-soft: #fffbeb;
+  --warn-subtle: #fef3c7;
+  --warn-border: #fde68a;
+  --warn-ink: #92400e;
+
   --danger-solid: #be123c;
   --danger-soft: #fff1f2;
+  --danger-border: #fecdd3;
+  --danger-border-strong: #f3c4cf;
+
+  /* Emerald intensity scale for 90-day consistency heatmap */
+  --heat-1-bg: #d8f0e5;
+  --heat-1-border: #b3e1cd;
+  --heat-2-bg: #8fd3b5;
+  --heat-2-border: #6cc29c;
+  --heat-3-bg: #39a377;
+  --heat-3-border: #2a8d64;
+  --heat-4-bg: #147d55;
+  --heat-4-border: #106947;
 
   /* Typography */
   --font-ui: 'Barlow', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-display: 'Barlow Condensed', 'Barlow', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Spacing scale (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
 
   /* Radii & elevation */
   --radius-sm: 4px;
@@ -125,12 +155,24 @@ button {
     scroll-behavior: auto;
   }
 
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  .view-stage,
+  .session-panel.is-mobile-active,
+  .exercise-row.is-checked .exercise-check,
+  .action-toast,
+  .live-dot,
+  .lineup-drawer {
+    animation: none;
+  }
+
+  .btn,
+  .nav-tab,
+  .bottom-nav-tab,
+  .bottom-nav-indicator,
+  .exercise-row,
+  .mobile-slot-tab,
+  .daily-progress-fill,
+  .hang-track-fill {
+    transition-duration: 80ms;
   }
 }
 

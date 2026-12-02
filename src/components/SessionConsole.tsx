@@ -220,11 +220,9 @@ export function SessionConsole({
     const masterLabel = !isOpen
       ? isClosed
         ? status.done
-          ? 'Locked ✓'
-          : isToday
-            ? `Closed at ${slotState.end}`
-            : 'Locked'
-        : `Opens at ${slotState.start}`
+          ? 'Completed'
+          : 'Closed'
+        : `Opens ${slotState.start}`
       : !currentUser
         ? 'Join'
         : status.done
@@ -265,62 +263,60 @@ export function SessionConsole({
           .join(' ')}
       >
         <div className="session-head">
-          <div className="session-title-group">
-            <span className={`period-badge is-${period}`}>
-              <Icon size={14} />
-              <span>{title}</span>
-            </span>
-            <span
-              className={`session-count ${status.done ? 'is-done' : ''} ${status.bonusCount > 0 ? 'is-bonus' : ''}`}
-              title={
-                isSubsetVisible || hiddenCount > 0
-                  ? `${status.completedCount} of ${status.requiredCount} required workouts (${visibleExercises.length} shown of ${status.totalCount})`
-                  : `${status.completedCount} of ${status.requiredCount} workouts`
-              }
-            >
-              {status.completedCount}/{status.requiredCount}
-              {status.bonusCount > 0 && (
-                <span className="session-bonus-pill">+{status.bonusCount}</span>
-              )}
-            </span>
-          </div>
-
-          <div className="session-window-row">
-            {isOpen ? (
+          <div className="session-head-info">
+            <div className="session-title-group">
+              <span className={`period-badge is-${period}`}>
+                <Icon size={14} />
+                <span>{title}</span>
+              </span>
               <span
-                className={`slot-window-pill is-live is-${period} ${slotState.isUrgent ? 'is-urgent' : ''}`}
-                title={`Live until ${slotState.end} (${daySchedule.timezone})`}
+                className={`session-count ${status.done ? 'is-done' : ''} ${status.bonusCount > 0 ? 'is-bonus' : ''}`}
+                title={
+                  isSubsetVisible || hiddenCount > 0
+                    ? `${status.completedCount} of ${status.requiredCount} required workouts (${visibleExercises.length} shown of ${status.totalCount})`
+                    : `${status.completedCount} of ${status.requiredCount} workouts`
+                }
               >
-                <span className="live-dot" aria-hidden="true" />
-                <span>
-                  {slotState.isUrgent
-                    ? `${countdownText} left`
-                    : `Live · ${countdownText} left`}
-                </span>
+                {status.completedCount}/{status.requiredCount}
+                {status.bonusCount > 0 && (
+                  <span className="session-bonus-pill">+{status.bonusCount}</span>
+                )}
               </span>
-            ) : isClosed ? (
-              status.done ? (
-                <span className="slot-window-pill is-locked-done" title={lockReason}>
-                  <LockIcon size={11} />
-                  <span>Locked ✓</span>
+            </div>
+
+            <div className="session-window-row">
+              {isOpen ? (
+                <span
+                  className={`slot-window-pill is-live is-${period} ${slotState.isUrgent ? 'is-urgent' : ''}`}
+                  title={`Live until ${slotState.end} (${daySchedule.timezone})`}
+                >
+                  <span className="live-dot" aria-hidden="true" />
+                  <span>{slotState.isUrgent ? `${countdownText} left` : `Live · ${countdownText}`}</span>
                 </span>
+              ) : isClosed ? (
+                status.done ? (
+                  <span className="slot-window-pill is-locked-done" title={lockReason}>
+                    <LockIcon size={11} />
+                    <span>Locked</span>
+                  </span>
+                ) : (
+                  <span className="slot-window-pill is-missed" title={lockReason}>
+                    <LockIcon size={11} />
+                    <span>Missed</span>
+                  </span>
+                )
               ) : (
-                <span className="slot-window-pill is-missed" title={lockReason}>
-                  <LockIcon size={11} />
-                  <span>{isToday ? `Missed · Closed at ${slotState.end}` : 'Missed'}</span>
+                <span className="slot-window-pill is-upcoming" title={lockReason}>
+                  <ClockIcon size={11} />
+                  <span>
+                    {isNextUpToday
+                      ? `In ${formatCountdown(slotState.remainingMs)}`
+                      : `Opens ${slotState.start}`}
+                  </span>
                 </span>
-              )
-            ) : (
-              <span className="slot-window-pill is-upcoming" title={lockReason}>
-                <ClockIcon size={11} />
-                <span>
-                  {isNextUpToday
-                    ? `Opens at ${slotState.start} · in ${formatCountdown(slotState.remainingMs)}`
-                    : `Opens at ${slotState.start}`}
-                </span>
-              </span>
-            )}
-            <span className="slot-window-hours">{formatWindowRange(slotState)}</span>
+              )}
+              <span className="slot-window-hours">{formatWindowRange(slotState)}</span>
+            </div>
           </div>
 
           <button
@@ -356,6 +352,13 @@ export function SessionConsole({
               !targetInfo.isHolding &&
               targetInfo.leveledUpThisWeek &&
               ex.weeklyIncrement > 0;
+            const trailingState = !currentUser
+              ? !checked && isOpen
+                ? 'Join'
+                : ''
+              : checked && isHiddenExercise
+                ? 'Hidden'
+                : '';
 
             return (
               <button
@@ -374,37 +377,24 @@ export function SessionConsole({
                 </span>
                 <ExerciseGlyph kind={ex.icon} size={15} className="exercise-icon" />
                 <span className="exercise-label">
-                  <strong>{formatExerciseAmount(shownTarget, ex.unit)}</strong> {ex.name}
-                  {showHoldTag && (
-                    <span
-                      className="exercise-prog-tag is-hold"
-                      title="Holding pace — target stays flat on Monday"
-                    >
-                      Hold
-                    </span>
-                  )}
-                  {showLevelUpTag && (
-                    <span
-                      className="exercise-prog-tag is-up"
-                      title="Earned Monday level-up this week"
-                    >
-                      ↑
-                    </span>
-                  )}
+                  <span className="exercise-amount">
+                    {formatExerciseAmount(shownTarget, ex.unit)}
+                  </span>{' '}
+                  <span className="exercise-name">{ex.name}</span>
                 </span>
-                <span className="exercise-state">
-                  {!currentUser
-                    ? checked
-                      ? 'Done'
-                      : isOpen
-                        ? 'Join to log'
-                        : ''
-                    : checked
-                      ? isHiddenExercise
-                        ? 'Done · Hidden'
-                        : 'Done'
-                      : ''}
-                </span>
+                {(showHoldTag || showLevelUpTag) && (
+                  <span
+                    className={`exercise-prog-tag ${showHoldTag ? 'is-hold' : 'is-up'}`}
+                    title={
+                      showHoldTag
+                        ? 'Holding pace — target stays flat on Monday'
+                        : 'Earned Monday level-up this week'
+                    }
+                  >
+                    {showHoldTag ? 'Hold' : '↑'}
+                  </span>
+                )}
+                {trailingState && <span className="exercise-state">{trailingState}</span>}
               </button>
             );
           })}
@@ -423,49 +413,53 @@ export function SessionConsole({
         <div className="console-header-top">
           <div className="console-title-row">
             <h1>{formatLongDate(selectedDate)}</h1>
-            {isToday && <span className="status-tag is-today">Today</span>}
-            {isToday && activeSlotToday && activeSlotState && (
-              <span
-                className={`status-tag is-live-now is-${activeSlotToday} ${activeSlotState.isUrgent ? 'is-urgent' : ''}`}
-                title={`${SLOT_DISPLAY_NAMES[activeSlotToday]} closes at ${activeSlotState.end} (${daySchedule.timezone})`}
-              >
-                <span className="live-dot" aria-hidden="true" />
-                <span>
-                  {SLOT_META[activeSlotToday].short} ·{' '}
-                  {formatCountdown(activeSlotState.remainingMs)} left
+            <div className="console-status-tags">
+              {isToday && <span className="status-tag is-today console-desktop-tag">Today</span>}
+              {isToday && activeSlotToday && activeSlotState && (
+                <span
+                  className={`status-tag is-live-now is-${activeSlotToday} ${activeSlotState.isUrgent ? 'is-urgent' : ''} console-desktop-tag`}
+                  title={`${SLOT_DISPLAY_NAMES[activeSlotToday]} closes at ${activeSlotState.end} (${daySchedule.timezone})`}
+                >
+                  <span className="live-dot" aria-hidden="true" />
+                  <span>
+                    {SLOT_META[activeSlotToday].short} ·{' '}
+                    {formatCountdown(activeSlotState.remainingMs)} left
+                  </span>
                 </span>
-              </span>
-            )}
-            {isToday && !activeSlotToday && (
-              <span className="status-tag is-between">
-                <ClockIcon size={11} />
-                <span>
-                  {SLOT_META[daySchedule.nextOpening.slot].short} opens at{' '}
-                  {daySchedule.nextOpening.start}
+              )}
+              {isToday && !activeSlotToday && (
+                <span className="status-tag is-between console-desktop-tag">
+                  <ClockIcon size={11} />
+                  <span>
+                    {SLOT_META[daySchedule.nextOpening.slot].short} opens at{' '}
+                    {daySchedule.nextOpening.start}
+                  </span>
                 </span>
-              </span>
-            )}
-            {isLockedPast && (
-              <span
-                className="status-tag is-locked"
-                title="Read-only history — only today's active time block can be logged."
-              >
-                <LockIcon size={11} />
-                <span>Locked · Read-only</span>
-              </span>
-            )}
-            {isFuture && <span className="status-tag is-locked">Upcoming</span>}
-            {weekend && <span className="status-tag is-bonus">Weekend Bonus</span>}
-            {currentUser && <span className="status-tag is-week">Week {sampleWeek}</span>}
-            {isSubsetVisible && (
-              <span
-                className="status-tag is-subset"
-                title={`Complete any ${effectiveRequired} of your ${visibleExercises.length} visible workouts to finish a session`}
-              >
-                Pick {effectiveRequired} of {visibleExercises.length}
-              </span>
-            )}
-            {fullDayDone && <span className="status-tag is-emerald">3/3 Sweep</span>}
+              )}
+              {isLockedPast && (
+                <span
+                  className="status-tag is-locked"
+                  title="Read-only history — only today's active time block can be logged."
+                >
+                  <LockIcon size={11} />
+                  <span>Read-only</span>
+                </span>
+              )}
+              {isFuture && <span className="status-tag is-locked">Upcoming</span>}
+              {weekend && <span className="status-tag is-bonus">Weekend Bonus</span>}
+              {currentUser && (
+                <span className="status-tag is-week console-desktop-tag">Week {sampleWeek}</span>
+              )}
+              {isSubsetVisible && (
+                <span
+                  className="status-tag is-subset"
+                  title={`Complete any ${effectiveRequired} of your ${visibleExercises.length} visible workouts to finish a session`}
+                >
+                  Pick {effectiveRequired}/{visibleExercises.length}
+                </span>
+              )}
+              {fullDayDone && <span className="status-tag is-emerald">3/3 Sweep</span>}
+            </div>
           </div>
 
           <div className="date-nav">
@@ -482,7 +476,7 @@ export function SessionConsole({
             </button>
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn btn-ghost btn-sm date-today-btn"
               onClick={() => {
                 triggerHaptic('tap');
                 onSelectDate(todayKey);
@@ -511,7 +505,7 @@ export function SessionConsole({
             <p className="console-sub console-lock-note">
               <LockIcon size={13} />
               <span>
-                Read-only history — workouts can only be logged during today’s active time block.{' '}
+                Read-only history — only today’s active block can be logged.{' '}
                 <button
                   type="button"
                   className="link-btn"
@@ -525,24 +519,35 @@ export function SessionConsole({
               </span>
             </p>
           ) : (
-            <p className="console-sub">
-              <strong>{currentUser.name}</strong>’s targets
-              {' · '}
+            <div className="console-meta-bar">
+              <span className="console-meta-item console-meta-user">
+                <strong>{currentUser.name}</strong>’s targets
+              </span>
+              <span className="console-meta-sep" aria-hidden="true">
+                ·
+              </span>
               {currentStats.currentStreak > 0 ? (
-                <span className="inline-streak">
+                <span className="console-meta-item inline-streak">
                   <FlameIcon size={13} />
-                  {currentStats.currentStreak}-day streak
-                  {currentStats.streakAtRiskToday && isToday ? ' — complete today to extend' : ''}
+                  <span>
+                    {currentStats.currentStreak}-day streak
+                    {currentStats.streakAtRiskToday && isToday ? (
+                      <span className="console-risk-note"> — extend today</span>
+                    ) : null}
+                  </span>
                 </span>
               ) : (
-                <span>Start a new streak today</span>
+                <span className="console-meta-item">Start a streak today</span>
               )}
+              <span className="status-tag is-week console-mobile-week">Wk {sampleWeek}</span>
               {isToday && weeklyProgression && weeklyProgression.progressingCount > 0 ? (
-                <span className="progression-hint">
-                  {' · '}
+                <span className="console-meta-item progression-hint">
+                  <span className="console-meta-sep" aria-hidden="true">
+                    ·
+                  </span>
                   {weeklyProgression.allHolding ? (
                     <>
-                      Holding pace (
+                      <span>Holding pace</span>
                       <button
                         type="button"
                         className="link-btn"
@@ -550,11 +555,10 @@ export function SessionConsole({
                       >
                         Settings
                       </button>
-                      )
                     </>
                   ) : weeklyProgression.leveledUpThisWeek ? (
                     <>
-                      New week targets (
+                      <span>New week</span>
                       <button
                         type="button"
                         className="link-btn"
@@ -562,37 +566,41 @@ export function SessionConsole({
                       >
                         Adjust
                       </button>
-                      )
                     </>
                   ) : weeklyProgression.unlocked ? (
-                    <>
-                      {weeklyProgression.qualifyingDays}/{weeklyProgression.requiredDays} days ·
-                      Monday level-up unlocked
-                    </>
+                    <span>
+                      {weeklyProgression.qualifyingDays}/{weeklyProgression.requiredDays}d ·
+                      Monday unlocked
+                    </span>
                   ) : (
-                    <>
-                      {weeklyProgression.qualifyingDays}/{weeklyProgression.requiredDays} days
-                      toward Monday
-                    </>
+                    <span>
+                      {weeklyProgression.qualifyingDays}/{weeklyProgression.requiredDays}d toward
+                      Monday
+                    </span>
                   )}
                 </span>
               ) : null}
               {showClubTzHint ? (
-                <span className="club-tz-hint"> · Club clock: {daySchedule.timezone}</span>
+                <span className="console-meta-item club-tz-hint">
+                  <span className="console-meta-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <span>{daySchedule.timezone}</span>
+                </span>
               ) : null}
-            </p>
+            </div>
           )
         ) : (
           <p className="console-sub">
-            Browsing the live board in read-only mode.{' '}
+            Read-only board.{' '}
             <button type="button" className="link-btn" onClick={() => onOpenAuth('register')}>
-              Join with your own starting numbers
+              Join with your pace
             </button>{' '}
             or{' '}
             <button type="button" className="link-btn" onClick={() => onOpenAuth('login')}>
               sign in
             </button>{' '}
-            to log sessions.
+            to log sets.
           </p>
         )}
 

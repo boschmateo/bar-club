@@ -87,7 +87,7 @@ export function MonthlyCalendar({
 
         <div className="calendar-controls">
           {focusedMember && (
-            <div className="seg-control" role="tablist" aria-label="Calendar perspective">
+            <div className="seg-control calendar-scope-seg" role="tablist" aria-label="Calendar perspective">
               <button
                 type="button"
                 role="tab"
@@ -118,8 +118,9 @@ export function MonthlyCalendar({
             >
               <ChevronLeftIcon size={16} />
             </button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onJumpToday}>
-              This Month
+            <button type="button" className="btn btn-ghost btn-sm month-today-btn" onClick={onJumpToday}>
+              <span className="label-desktop">This Month</span>
+              <span className="label-mobile">Today</span>
             </button>
             <button
               type="button"

@@ -58,6 +58,8 @@ interface AccountSettingsViewProps {
   state: AppState;
   currentUser: Member;
   todayKey: string;
+  activeSection?: 'profile' | 'reminders' | 'club';
+  onChangeSection?: (section: 'profile' | 'reminders' | 'club') => void;
   onLogout: () => Promise<void>;
   onUpdateProfile: (patch: {
     name?: string;
@@ -160,6 +162,8 @@ export function AccountSettingsView({
   state,
   currentUser: me,
   todayKey,
+  activeSection = 'profile',
+  onChangeSection,
   onLogout,
   onUpdateProfile,
   onUpdateProgression,
@@ -750,9 +754,35 @@ export function AccountSettingsView({
   const previewIncNum = parseClampedInt(newExInc, 0, 120, 0);
 
   return (
-    <div className="settings-grid">
-      {/* Left column: My Profile & Personal Targets */}
-      <section className="panel">
+    <div className="settings-view" data-mobile-section={activeSection}>
+      <div className="mobile-settings-tabs" role="tablist" aria-label="Account and club sections">
+        {(
+          [
+            ['profile', 'My Profile'],
+            ['reminders', 'Reminders'],
+            ['club', 'Club & Roster'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={activeSection === key}
+            className={`seg-btn ${activeSection === key ? 'is-active' : ''}`}
+            onClick={() => {
+              onChangeSection?.(key);
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="settings-grid">
+        {/* Left column: My Profile, Reminders & Office Roster */}
+        <div className="settings-stack settings-col-left">
+          <section className="panel" data-section="profile">
         <div className="panel-head">
           <div>
             <h1>My Account &amp; Targets</h1>
@@ -1144,33 +1174,53 @@ export function AccountSettingsView({
         </form>
 
         {me.isAdmin && (
-          <div className="hosting-box">
-            <h3>Database Snapshot</h3>
-            <p className="field-help">
-              All accounts, personalized targets, workouts, and AM/PM/Night logs live in SQLite.
-            </p>
-            <div style={{ marginTop: 10 }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => void handleExport()}
-              >
-                <DownloadIcon size={14} />
-                <span>Export JSON Snapshot</span>
-              </button>
+            <div className="hosting-box">
+              <h3>Database Snapshot</h3>
+              <p className="field-help">
+                All accounts, personalized targets, workouts, and AM/PM/Night logs live in SQLite.
+              </p>
+              <div style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => void handleExport()}
+                >
+                  <DownloadIcon size={14} />
+                  <span>Export JSON Snapshot</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+
+        <div data-section="reminders">
+          <RemindersCard
+            sessionWindows={state.settings.sessionWindows}
+            clubTimezone={state.settings.clubTimezone}
+          />
+        </div>
+
+        <section className="panel" data-section="club">
+          <div className="panel-head">
+            <div>
+              <h2>Office Roster</h2>
+              <p className="panel-sub">
+                {state.members.length} registered {state.members.length === 1 ? 'account' : 'accounts'}
+              </p>
             </div>
           </div>
-        )}
-      </section>
+          {adminMsg && (
+            <p className={`feedback-msg is-${adminMsg.kind}`} style={{ marginTop: 12 }} role="status">
+              {adminMsg.text}
+            </p>
+          )}
+          <ul className="roster-list">{state.members.map(renderMemberRow)}</ul>
+        </section>
+      </div>
 
-      {/* Right column: Reminders, Workouts, Club Rules, Roster */}
-      <div className="settings-stack">
-        <RemindersCard
-          sessionWindows={state.settings.sessionWindows}
-          clubTimezone={state.settings.clubTimezone}
-        />
-
-        <section className="panel">
+      {/* Right column: Workouts & Club Rules */}
+      <div className="settings-stack settings-col-right">
+        <section className="panel" data-section="club">
           <div className="panel-head">
             <div>
               <h2>Workouts &amp; Weekly Progression</h2>
@@ -1240,7 +1290,7 @@ export function AccountSettingsView({
                         </label>
                       </div>
 
-                      <div className="form-row">
+                      <div className="form-row is-compact-pair">
                         <label className="field">
                           <span>Default Start ({editExUnit === 'seconds' ? 'sec' : 'reps'})</span>
                           <input
@@ -1473,7 +1523,7 @@ export function AccountSettingsView({
                 </label>
               </div>
 
-              <div className="form-row">
+              <div className="form-row is-compact-pair">
                 <label className="field">
                   <span>Default Start ({newExUnit === 'seconds' ? 'sec' : 'reps'})</span>
                   <input
@@ -1520,7 +1570,7 @@ export function AccountSettingsView({
           )}
         </section>
 
-        <section className="panel">
+        <section className="panel" data-section="club">
           <div className="panel-head">
             <div>
               <h2>Club Rules &amp; Join Code</h2>
@@ -1856,7 +1906,7 @@ export function AccountSettingsView({
                 <input
                   type="text"
                   className="text-input"
-                  placeholder="Leave blank for open signup (or set e.g. OFFICE-BAR)"
+                  placeholder="Blank = open signup (e.g. OFFICE-BAR)"
                   value={inviteCode}
                   onChange={(e) => setInviteCode(e.target.value)}
                   maxLength={40}
@@ -1886,24 +1936,8 @@ export function AccountSettingsView({
             )}
           </form>
         </section>
-
-        <section className="panel">
-          <div className="panel-head">
-            <div>
-              <h2>Office Roster</h2>
-              <p className="panel-sub">
-                {state.members.length} registered {state.members.length === 1 ? 'account' : 'accounts'}
-              </p>
-            </div>
-          </div>
-          {adminMsg && (
-            <p className={`feedback-msg is-${adminMsg.kind}`} style={{ marginTop: 12 }} role="status">
-              {adminMsg.text}
-            </p>
-          )}
-          <ul className="roster-list">{state.members.map(renderMemberRow)}</ul>
-        </section>
       </div>
+    </div>
     </div>
   );
 }

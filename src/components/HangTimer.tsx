@@ -252,8 +252,9 @@ export function HangTimer({
               ))}
             </select>
           ) : (
-            <span>
-              {targetSeconds}s {activeExercise.name} Stopwatch
+            <span className="hang-timer-heading">
+              {targetSeconds}s {activeExercise.name}{' '}
+              <span className="hang-timer-heading-suffix">Stopwatch</span>
             </span>
           )}
 
