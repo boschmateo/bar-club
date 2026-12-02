@@ -30,6 +30,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   CheckIcon,
+  ChevronDownIcon,
   ExerciseGlyph,
   FlameIcon,
   MinusIcon,
@@ -87,6 +88,7 @@ export function AuthPanel({
     isFirstSetup ? 'register' : (defaultMode ?? 'register'),
   );
   const [step, setStep] = useState<1 | 2>(1);
+  const [mobileMechanicsOpen, setMobileMechanicsOpen] = useState(false);
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -236,6 +238,7 @@ export function AuthPanel({
     setError(null);
     if (runStepOneValidation()) {
       setStep(2);
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }
   };
 
@@ -413,61 +416,94 @@ export function AuthPanel({
         )}
       </div>
 
-      {/* Compact 3-mechanic strip for joining / first-time setup */}
+      {/* Compact 3-mechanic rule strip (collapsible on narrow mobile so the form stays above the fold) */}
       {mode === 'register' && (
-        <div className="onboarding-mechanics" aria-label={`How ${clubName} works`}>
-          <div className="mechanic-cell">
-            <div className="mechanic-head">
+        <div
+          className={`onboarding-mechanics-wrap ${mobileMechanicsOpen ? 'is-mobile-open' : ''}`}
+          aria-label={`How ${clubName} works`}
+        >
+          <button
+            type="button"
+            className="onboarding-mechanics-toggle"
+            aria-expanded={mobileMechanicsOpen}
+            onClick={() => setMobileMechanicsOpen((v) => !v)}
+          >
+            <span className="mech-toggle-left">
               <span className="mech-slot-group" aria-hidden="true">
                 <span className="mech-slot is-am">AM</span>
                 <span className="mech-slot is-pm">PM</span>
                 <span className="mech-slot is-night">Night</span>
               </span>
-              <h3>3× Daily Check-ins</h3>
-            </div>
-            <p className="mechanic-desc">
-              Morning AM, Afternoon PM, and Night sessions
-              {isSubsetCatalog
-                ? ` — pick any ${effectiveRequired} of ${activeExercises.length} workouts per set.`
-                : '.'}{' '}
-              {scheduleSummary} ({streakRuleSummary}).
-            </p>
-          </div>
-
-          <div className="mechanic-cell">
-            <div className="mechanic-head">
-              <span className="mech-icon-chip is-emerald" aria-hidden="true">
-                <FlameIcon size={14} />
+              <span className="mech-toggle-copy">
+                How it works · {scheduleSummary} · Monday level-up
               </span>
-              <h3>Your Own Starting Pace</h3>
-            </div>
-            <p className="mechanic-desc">
-              Pick numbers you can hit cleanly every day. Streaks and consistency decide the board,
-              not starting rep count.
-            </p>
-          </div>
+            </span>
+            <ChevronDownIcon
+              size={15}
+              className={`mech-toggle-chevron ${mobileMechanicsOpen ? 'is-open' : ''}`}
+            />
+          </button>
 
-          <div className="mechanic-cell">
-            <div className="mechanic-head">
-              <span className="mech-icon-chip is-ink" aria-hidden="true">
-                <TrendUpIcon size={14} />
-              </span>
-              <h3>Earned Monday Level-Up</h3>
-            </div>
-            <p className="mechanic-desc">
-              Hit {weeklyMinDays} qualifying {weeklyMinDays === 1 ? 'day' : 'days'}/wk to step up on
-              Monday — missed weeks stay flat, or hold anytime.
-            </p>
-            <div className={`mech-ex-list ${hasManyExercises ? 'is-compact' : ''}`}>
-              {activeExercises.map((ex) => (
-                <span key={ex.id} className="mech-ex-chip">
-                  <ExerciseGlyph kind={ex.icon} size={12} className="exercise-icon" />
-                  <span>{ex.name}</span>
-                  <span className="mech-ex-inc">
-                    {formatWeeklyIncrement(ex.weeklyIncrement, ex.unit)}
+          <div className="onboarding-mechanics-body">
+            <div className="onboarding-mechanics">
+              <div className="mechanic-cell">
+                <div className="mechanic-head">
+                  <span className="mech-slot-group" aria-hidden="true">
+                    <span className="mech-slot is-am">AM</span>
+                    <span className="mech-slot is-pm">PM</span>
+                    <span className="mech-slot is-night">Night</span>
                   </span>
-                </span>
-              ))}
+                  <h3>3× Daily Check-ins</h3>
+                </div>
+                <p className="mechanic-desc">
+                  Morning AM, Afternoon PM, and Night sessions
+                  {isSubsetCatalog
+                    ? ` — pick any ${effectiveRequired} of ${activeExercises.length} workouts per set.`
+                    : '.'}{' '}
+                  {scheduleSummary} ({streakRuleSummary}).
+                </p>
+              </div>
+
+              <div className="mechanic-cell">
+                <div className="mechanic-head">
+                  <span className="mech-icon-chip is-emerald" aria-hidden="true">
+                    <FlameIcon size={14} />
+                  </span>
+                  <h3>Your Own Starting Pace</h3>
+                </div>
+                <p className="mechanic-desc">
+                  Pick numbers you can hit cleanly every day. Streaks and consistency decide the
+                  board, not starting rep count.
+                </p>
+              </div>
+
+              <div className="mechanic-cell">
+                <div className="mechanic-head">
+                  <span className="mech-icon-chip is-ink" aria-hidden="true">
+                    <TrendUpIcon size={14} />
+                  </span>
+                  <h3>Earned Monday Level-Up</h3>
+                </div>
+                <p className="mechanic-desc">
+                  Hit {weeklyMinDays} qualifying {weeklyMinDays === 1 ? 'day' : 'days'}/wk to step
+                  up on Monday — missed weeks stay flat, or hold anytime.
+                </p>
+              </div>
+            </div>
+
+            <div className={`mech-ex-bar ${hasManyExercises ? 'is-compact' : ''}`}>
+              <span className="mech-ex-bar-label">Monday step-ups:</span>
+              <div className="mech-ex-list">
+                {activeExercises.map((ex) => (
+                  <span key={ex.id} className="mech-ex-chip">
+                    <ExerciseGlyph kind={ex.icon} size={12} className="exercise-icon" />
+                    <span>{ex.name}</span>
+                    <span className="mech-ex-inc">
+                      {formatWeeklyIncrement(ex.weeklyIncrement, ex.unit)}
+                    </span>
+                  </span>
+                ))}
+              </div>
             </div>
           </div>
         </div>
@@ -949,13 +985,14 @@ export function AuthPanel({
                 </p>
               )}
 
-              <div className="auth-actions">
+              <div className="auth-actions is-wizard-step2">
                 <button
                   type="button"
-                  className="btn btn-secondary"
+                  className="btn btn-secondary auth-back-step-btn"
                   onClick={() => {
                     setError(null);
                     setStep(1);
+                    window.scrollTo({ top: 0, behavior: 'auto' });
                   }}
                   disabled={submitting}
                 >
@@ -963,7 +1000,11 @@ export function AuthPanel({
                   <span>Back</span>
                 </button>
 
-                <button type="submit" className="btn btn-primary" disabled={submitting}>
+                <button
+                  type="submit"
+                  className="btn btn-primary auth-finish-btn"
+                  disabled={submitting}
+                >
                   {submitting
                     ? 'Creating account…'
                     : isFirstSetup

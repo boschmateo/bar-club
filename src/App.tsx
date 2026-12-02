@@ -121,6 +121,7 @@ export function App() {
   const lastHydrateOkRef = useRef(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<AppView>('board');
+  const [accountSection, setAccountSection] = useState<'profile' | 'reminders' | 'club'>('profile');
   const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [calendarScope, setCalendarScope] = useState<'member' | 'office'>('member');
@@ -738,7 +739,7 @@ export function App() {
         return;
       }
       setActiveView(view);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'auto' });
     },
     [state?.currentUser, handleOpenAuth],
   );
@@ -749,6 +750,7 @@ export function App() {
       handleOpenAuth('login');
       return;
     }
+    setAccountSection('reminders');
     setActiveView('account');
     window.setTimeout(() => {
       document
@@ -763,6 +765,7 @@ export function App() {
       handleOpenAuth('login');
       return;
     }
+    setAccountSection('profile');
     setActiveView('account');
     window.setTimeout(() => {
       document
@@ -1134,6 +1137,8 @@ export function App() {
               state={state}
               currentUser={currentUser}
               todayKey={todayKey}
+              activeSection={accountSection}
+              onChangeSection={setAccountSection}
               onLogout={handleLogout}
               onUpdateProfile={handleUpdateProfile}
               onUpdateProgression={handleUpdateProgression}

@@ -152,7 +152,7 @@ export function Header({
                     <span className="user-pill-name">{currentUser.name}</span>
                   </button>
                   <button type="button" className="user-signout-btn" onClick={onLogout}>
-                    Sign out
+                    Sign Out
                   </button>
                 </div>
               </>
