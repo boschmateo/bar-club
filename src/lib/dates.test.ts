@@ -143,8 +143,9 @@ describe('live BeReal date & time-block helpers (IDEA-010)', () => {
     expect(midAm.slots.pm.status).toBe('upcoming');
     expect(midAm.slots.night.status).toBe('upcoming');
     expect(isSlotEditableNow('2026-12-01', 'am', midAm)).toBe(true);
-    expect(isSlotEditableNow('2026-12-01', 'pm', midAm)).toBe(false);
-    expect(isSlotEditableNow('2026-11-30', 'am', midAm)).toBe(false);
+    expect(isSlotEditableNow('2026-12-01', 'pm', midAm)).toBe(true);
+    expect(isSlotEditableNow('2026-11-30', 'am', midAm)).toBe(true);
+    expect(isSlotEditableNow('2026-12-02', 'am', midAm)).toBe(false);
 
     // 12:45:38 Madrid (11:45:38 UTC) -> AM urgent with 14m 22s left
     const urgentAm = evaluateDayWindows(
@@ -195,7 +196,7 @@ describe('live BeReal date & time-block helpers (IDEA-010)', () => {
     expect(midnight.activeSlot).toBeNull();
     expect(midnight.nextSlot).toBe('am');
     expect(getSlotStateForDate('2026-12-01', 'night', midnight).status).toBe('closed');
-    expect(isSlotEditableNow('2026-12-01', 'night', midnight)).toBe(false);
+    expect(isSlotEditableNow('2026-12-01', 'night', midnight)).toBe(true);
   });
 
   it('handles between-block gaps and after-hours (night end < 24:00) cleanly', () => {

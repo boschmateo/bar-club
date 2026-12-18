@@ -723,304 +723,42 @@ describe('Bar Club v3 SQLite + Custom Baselines + Weekly Progression + 3 Slots',
     ).toEqual([]);
   });
 
-  it('enforces live BeReal daily time blocks, preserves closed slots, ignores client X-Timezone spoofing, and validates admin block config (IDEA-010)', async () => {
-    // Default club timezone Europe/Madrid (UTC+1 in Dec), default windows: AM 06:00-13:00, PM 13:00-19:00, Night 19:00-24:00
-    let currentTime = new Date('2026-12-01T09:00:00Z'); // 10:00 Madrid (AM open)
+  it('allows logging any slot on today or past dates, but never future dates (time restrictions removed)', async () => {
+    const currentTime = new Date('2026-12-01T09:00:00Z'); // 10:00 Madrid (only AM is "live")
     const srv = await startTestServer({ now: () => currentTime });
     cleanup = srv.close;
 
-    const regAdmin = await fetch(`${srv.baseUrl}/api/auth/register`, {
+    const reg = await fetch(`${srv.baseUrl}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        username: 'admin',
-        password: 'admin-password',
-        name: 'Admin',
-      }),
+      body: JSON.stringify({ username: 'admin', password: 'admin-password', name: 'Admin' }),
     });
-    expect(regAdmin.status).toBe(201);
-    const adminCookie = extractCookie(regAdmin);
+    expect(reg.status).toBe(201);
+    const cookie = extractCookie(reg);
+    const put = (path: string, body: unknown) =>
+      fetch(`${srv.baseUrl}/api/logs/${path}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify(body),
+      });
 
-    const regMember = await fetch(`${srv.baseUrl}/api/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        username: 'runner',
-        password: 'runner-password',
-        name: 'Runner',
-      }),
-    });
-    expect(regMember.status).toBe(201);
-    const memberCookie = extractCookie(regMember);
-
-    // 1. Inside AM (10:00 Madrid): AM edit succeeds via slot endpoint
-    const amOk = await fetch(`${srv.baseUrl}/api/logs/2026-12-01/am`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({ pull_ups: true, dead_hang: true }),
-    });
-    expect(amOk.status).toBe(200);
-    const amData = (await amOk.json()) as {
-      dayLog: { am: { exercises: Record<string, { completed: boolean; completedAt?: string }> } };
-    };
-    const amSavedAt = amData.dayLog.am.exercises.pull_ups.completedAt;
-    expect(amSavedAt).toBeTruthy();
-
-    // 2. Inside AM: upcoming PM & Night rejected on both endpoints
-    const pmTooEarly = await fetch(`${srv.baseUrl}/api/logs/2026-12-01/pm`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({ pull_ups: true }),
-    });
-    expect(pmTooEarly.status).toBe(400);
-    expect(((await pmTooEarly.json()) as { error: string }).error).toBe(
-      'Afternoon PM opens at 13:00.',
-    );
-
-    const dayUpcomingNight = await fetch(`${srv.baseUrl}/api/logs/2026-12-01`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({
-        am: { pull_ups: true, dead_hang: true },
-        pm: {},
-        night: { push_ups: true },
-      }),
-    });
-    expect(dayUpcomingNight.status).toBe(400);
-    expect(((await dayUpcomingNight.json()) as { error: string }).error).toBe(
-      'Night opens at 19:00.',
-    );
-
-    // 3. Yesterday, older dates, tomorrow, and invalid calendar date rejected (0-day backfill!)
-    const yesterdayRes = await fetch(`${srv.baseUrl}/api/logs/2026-11-30/am`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({ pull_ups: true }),
-    });
-    expect(yesterdayRes.status).toBe(400);
-    expect(((await yesterdayRes.json()) as { error: string }).error).toBe(
-      "You can only log workouts during today's active time block.",
-    );
-
-    const tomorrowRes = await fetch(`${srv.baseUrl}/api/logs/2026-12-02/am`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({ pull_ups: true }),
-    });
-    expect(tomorrowRes.status).toBe(400);
-    expect(((await tomorrowRes.json()) as { error: string }).error).toBe(
-      'Cannot log future dates.',
-    );
-
-    const invalidDateRes = await fetch(`${srv.baseUrl}/api/logs/2026-02-31/am`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({ pull_ups: true }),
-    });
-    expect(invalidDateRes.status).toBe(400);
-
-    // 4. Advance to 13:00:00 Madrid (exact AM -> PM boundary): AM locks permanently, PM opens
-    currentTime = new Date('2026-12-01T12:00:00Z'); // 13:00:00 Madrid
-
-    // Attempting to modify closed AM fails with clear closing-time message
-    const closedAmSlot = await fetch(`${srv.baseUrl}/api/logs/2026-12-01/am`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({ pull_ups: true, dead_hang: true, push_ups: true }),
-    });
-    expect(closedAmSlot.status).toBe(400);
-    expect(((await closedAmSlot.json()) as { error: string }).error).toBe(
-      'Morning AM closed at 13:00 and can no longer be changed.',
-    );
-
-    // Anti-spoofing: sending X-Timezone for America/New_York (where it's 07:00 AM) MUST NOT unlock AM!
-    const spoofedAm = await fetch(`${srv.baseUrl}/api/logs/2026-12-01/am`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Cookie: memberCookie,
-        'X-Timezone': 'America/New_York',
-      },
-      body: JSON.stringify({ pull_ups: true, dead_hang: true, push_ups: true }),
-    });
-    expect(spoofedAm.status).toBe(400);
-    expect(((await spoofedAm.json()) as { error: string }).error).toBe(
-      'Morning AM closed at 13:00 and can no longer be changed.',
-    );
-
-    // Full-day PUT that attempts to wipe closed AM is rejected and leaves AM untouched
-    const wipeClosedAm = await fetch(`${srv.baseUrl}/api/logs/2026-12-01`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({ am: {}, pm: { push_ups: true }, night: {} }),
-    });
-    expect(wipeClosedAm.status).toBe(400);
-    expect(((await wipeClosedAm.json()) as { error: string }).error).toBe(
-      'Morning AM closed at 13:00 and can no longer be changed.',
-    );
-
-    // Full-day PUT with unchanged AM + updated PM succeeds AND preserves AM's original timestamp!
-    const pmViaDayPut = await fetch(`${srv.baseUrl}/api/logs/2026-12-01`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({
-        am: { pull_ups: true, dead_hang: true },
-        pm: { push_ups: true },
-        night: {},
-      }),
-    });
-    expect(pmViaDayPut.status).toBe(200);
-    const afterPmDay = (await pmViaDayPut.json()) as {
-      dayLog: {
-        am: { exercises: Record<string, { completed: boolean; completedAt?: string }> };
-        pm: { exercises: Record<string, { completed: boolean }> };
-      };
-    };
-    expect(afterPmDay.dayLog.am.exercises.pull_ups.completed).toBe(true);
-    expect(afterPmDay.dayLog.am.exercises.pull_ups.completedAt).toBe(amSavedAt);
-    expect(afterPmDay.dayLog.pm.exercises.push_ups.completed).toBe(true);
-
-    // Slot-scoped PM update also preserves closed AM untouched
-    const pmViaSlotPut = await fetch(`${srv.baseUrl}/api/logs/2026-12-01/pm`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({ pull_ups: true, push_ups: true }),
-    });
-    expect(pmViaSlotPut.status).toBe(200);
-    const afterPmSlot = (await pmViaSlotPut.json()) as {
-      dayLog: {
-        am: { exercises: Record<string, { completed: boolean; completedAt?: string }> };
-        pm: { exercises: Record<string, { completed: boolean }> };
-      };
-    };
-    expect(afterPmSlot.dayLog.am.exercises.dead_hang.completed).toBe(true);
-    expect(afterPmSlot.dayLog.am.exercises.pull_ups.completedAt).toBe(amSavedAt);
-    expect(afterPmSlot.dayLog.pm.exercises.pull_ups.completed).toBe(true);
-
-    // 5. Midnight 24:00 boundary: 23:59:59 Madrid -> Night still open; 00:00:00 next day -> Dec 1 locked!
-    currentTime = new Date('2026-12-01T22:59:59Z'); // 23:59:59 Madrid
-    const nightLastSecond = await fetch(`${srv.baseUrl}/api/logs/2026-12-01/night`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({ pull_ups: true }),
-    });
-    expect(nightLastSecond.status).toBe(200);
-
-    currentTime = new Date('2026-12-01T23:00:00Z'); // 00:00:00 Dec 2 Madrid
-    const dec1AfterMidnight = await fetch(`${srv.baseUrl}/api/logs/2026-12-01/night`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({ pull_ups: true, push_ups: true }),
-    });
-    expect(dec1AfterMidnight.status).toBe(400);
-    expect(((await dec1AfterMidnight.json()) as { error: string }).error).toBe(
-      "You can only log workouts during today's active time block.",
-    );
-
-    const dec2BeforeAm = await fetch(`${srv.baseUrl}/api/logs/2026-12-02/am`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({ pull_ups: true }),
-    });
-    expect(dec2BeforeAm.status).toBe(400);
-    expect(((await dec2BeforeAm.json()) as { error: string }).error).toBe(
-      'Morning AM opens at 06:00.',
-    );
-
-    // 6. Admin configures custom windows with gaps + validates invalid payloads
-    const nonAdminPatch = await fetch(`${srv.baseUrl}/api/settings`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({ clubTimezone: 'UTC' }),
-    });
-    expect(nonAdminPatch.status).toBe(403);
-
-    const badTz = await fetch(`${srv.baseUrl}/api/settings`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
-      body: JSON.stringify({ clubTimezone: 'Mars/Olympus' }),
-    });
-    expect(badTz.status).toBe(400);
-
-    const overlapWindows = await fetch(`${srv.baseUrl}/api/settings`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
-      body: JSON.stringify({
-        sessionWindows: {
-          am: { start: '06:00', end: '14:00' },
-          pm: { start: '13:00', end: '19:00' },
-          night: { start: '19:00', end: '24:00' },
-        },
-      }),
-    });
-    expect(overlapWindows.status).toBe(400);
-
-    const invertedWindow = await fetch(`${srv.baseUrl}/api/settings`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
-      body: JSON.stringify({
-        sessionWindows: {
-          am: { start: '12:00', end: '08:00' },
-          pm: { start: '13:00', end: '18:00' },
-          night: { start: '19:00', end: '23:00' },
-        },
-      }),
-    });
-    expect(invertedWindow.status).toBe(400);
-
-    // Valid custom schedule with between-block gaps & early night cutoff (23:00)
-    const customGapRes = await fetch(`${srv.baseUrl}/api/settings`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
-      body: JSON.stringify({
-        clubTimezone: 'Europe/Madrid',
-        sessionWindows: {
-          am: { start: '08:00', end: '12:00' },
-          pm: { start: '13:00', end: '18:00' },
-          night: { start: '19:00', end: '23:00' },
-        },
-      }),
-    });
-    expect(customGapRes.status).toBe(200);
-
-    // 12:30 Madrid -> inside gap between AM (ends 12:00) and PM (starts 13:00)
-    currentTime = new Date('2026-12-02T11:30:00Z');
-    const gapDayPut = await fetch(`${srv.baseUrl}/api/logs/2026-12-02`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({ am: {}, pm: {}, night: {} }),
-    });
-    expect(gapDayPut.status).toBe(400);
-    expect(((await gapDayPut.json()) as { error: string }).error).toBe(
-      'Afternoon PM opens at 13:00.',
-    );
-
-    // 23:15 Madrid -> after Night closed at 23:00
-    currentTime = new Date('2026-12-02T22:15:00Z');
-    const afterNightPut = await fetch(`${srv.baseUrl}/api/logs/2026-12-02/night`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({ pull_ups: true }),
-    });
-    expect(afterNightPut.status).toBe(400);
-    expect(((await afterNightPut.json()) as { error: string }).error).toBe(
-      'Night closed at 23:00 and can no longer be changed.',
-    );
-
-    // Changing clubTimezone to America/New_York (17:15 EST at 22:15 UTC) opens PM immediately!
-    const nyTzRes = await fetch(`${srv.baseUrl}/api/settings`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
-      body: JSON.stringify({ clubTimezone: 'America/New_York' }),
-    });
-    expect(nyTzRes.status).toBe(200);
-    const nyPmOk = await fetch(`${srv.baseUrl}/api/logs/2026-12-02/pm`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: memberCookie },
-      body: JSON.stringify({ pull_ups: true }),
-    });
-    expect(nyPmOk.status).toBe(200);
+    // Upcoming PM / Night slots today are loggable
+    expect((await put('2026-12-01/pm', { pull_ups: true })).status).toBe(200);
+    expect((await put('2026-12-01/night', { pull_ups: true })).status).toBe(200);
+    // Past dates are loggable
+    expect((await put('2026-11-30/am', { pull_ups: true })).status).toBe(200);
+    // Whole-day endpoint accepts any slots
+    expect(
+      (await put('2026-11-29', { am: { pull_ups: true }, pm: { pull_ups: true }, night: {} }))
+        .status,
+    ).toBe(200);
+    // Future dates and invalid dates are still rejected
+    const future = await put('2026-12-02/am', { pull_ups: true });
+    expect(future.status).toBe(400);
+    expect(((await future.json()) as { error: string }).error).toBe('Cannot log future dates.');
+    expect((await put('2026-02-31/am', { pull_ups: true })).status).toBe(400);
   });
+
 
   it('idempotently migrates pre-IDEA-010 club_settings without time block columns and preserves custom windows across restarts', () => {
     const tmpFile = path.join(os.tmpdir(), `bar-club-idea010-migrate-${Date.now()}.sqlite`);

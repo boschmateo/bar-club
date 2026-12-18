@@ -21,7 +21,6 @@ import type {
   ExerciseUnit,
   ProgressionAction,
   PublicUser,
-  SessionLog,
   SessionPeriod,
   SessionWindows,
   StreakRule,
@@ -30,8 +29,6 @@ import type {
 import {
   SESSION_PERIODS,
   evaluateSessionWindows,
-  formatNoActiveWindowError,
-  formatSlotLockError,
   isExerciseIconKind,
   isValidDateKey,
   isValidTimezone,
@@ -179,25 +176,6 @@ function parseSlotChecks(raw: unknown): Record<string, boolean> {
     }
   }
   return checks;
-}
-
-function areSlotChecksEqual(
-  existing: SessionLog,
-  requestedChecks: Record<string, boolean>,
-): boolean {
-  const existingIds = new Set<string>();
-  for (const [exId, entry] of Object.entries(existing.exercises)) {
-    if (entry?.completed) existingIds.add(exId);
-  }
-  const requestedIds = new Set<string>();
-  for (const [exId, checked] of Object.entries(requestedChecks)) {
-    if (checked) requestedIds.add(exId);
-  }
-  if (existingIds.size !== requestedIds.size) return false;
-  for (const id of existingIds) {
-    if (!requestedIds.has(id)) return false;
-  }
-  return true;
 }
 
 function parseSessionWindowsPatch(
@@ -600,17 +578,6 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           sendApiJson(400, { error: 'Cannot log future dates.' });
           return;
         }
-        if (dateKey < evaluated.todayKey) {
-          sendApiJson(400, {
-            error: "You can only log workouts during today's active time block.",
-          });
-          return;
-        }
-
-        if (evaluated.slots[slot].status !== 'open') {
-          sendApiJson(400, { error: formatSlotLockError(slot, evaluated) });
-          return;
-        }
 
         const body = await readJsonBody(req);
         const checks = parseSlotChecks(body);
@@ -642,43 +609,19 @@ export function createAppServer(db: BarClubDb, options: AppServerOptions = {}): 
           sendApiJson(400, { error: 'Cannot log future dates.' });
           return;
         }
-        if (dateKey < evaluated.todayKey) {
-          sendApiJson(400, {
-            error: "You can only log workouts during today's active time block.",
-          });
-          return;
-        }
-
         const body = await readJsonBody(req);
         const existing = db.getUserDayLog(currentUser.id, dateKey);
-
-        // Reject any attempt to modify closed or upcoming blocks so saved closed slots are never altered
+        let saved = existing;
         for (const slot of SESSION_PERIODS) {
           if (body[slot] === undefined) continue;
-          if (evaluated.slots[slot].status === 'open') continue;
-          const requestedChecks = parseSlotChecks(body[slot]);
-          if (!areSlotChecksEqual(existing[slot], requestedChecks)) {
-            sendApiJson(400, { error: formatSlotLockError(slot, evaluated) });
-            return;
-          }
+          saved = db.replaceUserSlotLog(
+            currentUser,
+            dateKey,
+            slot,
+            parseSlotChecks(body[slot]),
+            requestNow,
+          );
         }
-
-        if (!evaluated.activeSlot) {
-          sendApiJson(400, { error: formatNoActiveWindowError(evaluated) });
-          return;
-        }
-
-        const activeSlot = evaluated.activeSlot;
-        const saved =
-          body[activeSlot] !== undefined
-            ? db.replaceUserSlotLog(
-                currentUser,
-                dateKey,
-                activeSlot,
-                parseSlotChecks(body[activeSlot]),
-                requestNow,
-              )
-            : existing;
         sendApiJson(200, { ok: true, dateKey, dayLog: saved });
         return;
       }
