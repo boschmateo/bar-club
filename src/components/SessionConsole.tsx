@@ -17,7 +17,6 @@ import {
   formatSlotLockReason,
   formatWindowRange,
   getSlotStateForDate,
-  isLockedPastDate,
   isWeekendKey,
 } from '../lib/dates';
 import { getClientTimezone } from '../lib/api';
@@ -115,7 +114,7 @@ export function SessionConsole({
 
   const isToday = selectedDate === todayKey;
   const isFuture = selectedDate > todayKey;
-  const isLockedPast = isLockedPastDate(selectedDate, todayKey);
+  const isLockedPast = false;
   const weekend = isWeekendKey(selectedDate);
   const activeSlotToday = isToday ? daySchedule.activeSlot : null;
   const activeSlotState = activeSlotToday ? daySchedule.slots[activeSlotToday] : null;
@@ -201,10 +200,12 @@ export function SessionConsole({
     const session = dayLog[period];
     const status = slotStatuses[period];
     const slotState = getSlotStateForDate(selectedDate, period, daySchedule);
-    const isOpen = isToday && slotState.status === 'open';
-    const isClosed = !isFuture && slotState.status === 'closed';
-    const isUpcoming = isFuture || slotState.status === 'upcoming';
-    const isNextUpToday = isToday && isUpcoming && daySchedule.nextSlot === period;
+    // Time restrictions removed: any slot on today or a past date is editable.
+    const isLive = isToday && slotState.status === 'open';
+    const isOpen = !isFuture;
+    const isClosed = false;
+    const isUpcoming = isFuture;
+    const isNextUpToday = false;
     const lockReason = !isOpen ? formatSlotLockReason(selectedDate, period, daySchedule) : undefined;
     const isMobileActive = mobilePeriod === period;
     const remainingToDone = Math.max(0, status.requiredCount - status.completedCount);
@@ -244,7 +245,7 @@ export function SessionConsole({
             ? `Check ${nextToCheck.map((e) => e.name).join(', ')} to finish ${title} (${status.requiredCount}/${status.requiredCount})`
             : `Mark ${title} workouts done`;
 
-    const countdownText = isOpen ? formatCountdown(slotState.remainingMs) : '';
+    const countdownText = isLive ? formatCountdown(slotState.remainingMs) : '';
 
     return (
       <div
@@ -253,8 +254,8 @@ export function SessionConsole({
           'session-panel',
           `is-${period}`,
           status.done && 'is-complete',
-          isOpen && 'is-live',
-          isOpen && slotState.isUrgent && 'is-urgent',
+          isLive && 'is-live',
+          isLive && slotState.isUrgent && 'is-urgent',
           isClosed && (status.done ? 'is-closed-done' : 'is-closed-missed'),
           isUpcoming && 'is-upcoming',
           isMobileActive && 'is-mobile-active',
@@ -285,7 +286,7 @@ export function SessionConsole({
             </div>
 
             <div className="session-window-row">
-              {isOpen ? (
+              {isLive ? (
                 <span
                   className={`slot-window-pill is-live is-${period} ${slotState.isUrgent ? 'is-urgent' : ''}`}
                   title={`Live until ${slotState.end} (${daySchedule.timezone})`}
@@ -293,18 +294,10 @@ export function SessionConsole({
                   <span className="live-dot" aria-hidden="true" />
                   <span>{slotState.isUrgent ? `${countdownText} left` : `Live · ${countdownText}`}</span>
                 </span>
-              ) : isClosed ? (
-                status.done ? (
-                  <span className="slot-window-pill is-locked-done" title={lockReason}>
-                    <LockIcon size={11} />
-                    <span>Locked</span>
-                  </span>
-                ) : (
-                  <span className="slot-window-pill is-missed" title={lockReason}>
-                    <LockIcon size={11} />
-                    <span>Missed</span>
-                  </span>
-                )
+              ) : isOpen ? (
+                <span className="slot-window-pill">
+                  <span>Open</span>
+                </span>
               ) : (
                 <span className="slot-window-pill is-upcoming" title={lockReason}>
                   <ClockIcon size={11} />

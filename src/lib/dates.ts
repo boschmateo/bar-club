@@ -343,7 +343,8 @@ export function isSlotEditableNow(
   slot: SessionPeriod,
   schedule: DayWindowSchedule,
 ): boolean {
-  return dateKey === schedule.todayKey && schedule.slots[slot].status === 'open';
+  void slot;
+  return dateKey <= schedule.todayKey;
 }
 
 export function formatSlotLockReason(
@@ -353,9 +354,6 @@ export function formatSlotLockReason(
 ): string {
   if (dateKey > schedule.todayKey) {
     return 'Cannot log future dates.';
-  }
-  if (dateKey < schedule.todayKey) {
-    return "You can only log workouts during today's active time block.";
   }
   const info = schedule.slots[slot];
   const label = SLOT_DISPLAY_NAMES[slot];
